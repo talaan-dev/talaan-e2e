@@ -4,9 +4,12 @@ End-to-end tests and the load test for [Talaan](https://github.com/talaan-dev/ta
 
 ## End-to-end tests
 
-They start a real Talaan server in-process and drive it with a real LDAP client and real
-HTTP/SCIM calls: binds, searches, writes, access rules, time travel over LDAP and HTTP,
-history, metrics, and backup with point-in-time restore.
+They start real Talaan servers in-process and drive them with real clients: LDAP (including
+StartTLS with certificate checks, raw SASL PLAIN over LDAPS, paged results, Password Modify,
+modify DN), HTTP and SCIM (including Entra/Okta-style PATCH). Covered: indexes at 5,000 entries,
+renames with group references, access rules, login lockout and rate limits, a primary with a
+read replica, several naming contexts, Keycloak's LDAP federation queries, independent webhook
+receivers, time travel, history, metrics, and backup with point-in-time restore.
 
 ```sh
 cargo test

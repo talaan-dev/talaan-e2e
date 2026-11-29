@@ -44,10 +44,7 @@ async fn ldap_end_to_end_with_time_travel() {
         .success()
         .unwrap();
     let dse = SearchEntry::construct(dse[0].clone());
-    assert_eq!(
-        dse.attrs["supportedControl"],
-        vec![AS_OF_CONTROL_OID.to_string()]
-    );
+    assert!(dse.attrs["supportedControl"].contains(&AS_OF_CONTROL_OID.to_string()));
     assert_eq!(
         ld.search(
             "dc=talaan,dc=test",
