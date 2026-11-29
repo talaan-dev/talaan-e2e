@@ -96,6 +96,7 @@ async fn indexed_search_stays_fast_on_a_large_directory() {
         for i in 0..n {
             let e = Entry::new(format!("uid=u{i},{PEOPLE}"))
                 .with("objectClass", &["inetOrgPerson"])
+                .with("cn", &["Test User"])
                 .with("sn", &["S"])
                 .with("mail", &[&format!("u{i}@x.test")]);
             d.add(&admin(), e).unwrap();
@@ -144,6 +145,7 @@ async fn modify_dn_moves_entries_and_fixes_group_members() {
         &format!("uid=ana,{PEOPLE}"),
         vec![
             ("objectClass", set(&["inetOrgPerson"])),
+            ("cn", set(&["Test User"])),
             ("sn", set(&["Reyes"])),
         ],
     )
@@ -617,6 +619,7 @@ async fn several_naming_contexts() {
         "uid=pat,ou=people,dc=partner,dc=org",
         vec![
             ("objectClass", set(&["inetOrgPerson"])),
+            ("cn", set(&["Test User"])),
             ("sn", set(&["P"])),
         ],
     )

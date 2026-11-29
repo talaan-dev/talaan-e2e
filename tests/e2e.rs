@@ -447,6 +447,7 @@ async fn backup_over_http_and_point_in_time_restore() {
     let d = srv.directory.clone();
     let user = talaan_core::Entry::new("uid=ana,ou=people,dc=talaan,dc=test")
         .with("objectClass", &["inetOrgPerson"])
+        .with("cn", &["Ana Reyes"])
         .with("sn", &["Reyes"])
         .with("userPassword", &["ana-password"]);
     let added = d.add(&admin, user).unwrap();
