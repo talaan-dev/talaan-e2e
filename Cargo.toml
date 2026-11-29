@@ -1,0 +1,23 @@
+[package]
+name = "talaan-e2e"
+description = "End-to-end tests and load tests for Talaan"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "Apache-2.0"
+repository = "https://github.com/talaan-dev/talaan-e2e"
+publish = false
+
+[dependencies]
+# The load test (src/bin/bench.rs) talks to any running Talaan over the network.
+ldap3 = { version = "0.12.1", default-features = false }
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros"] }
+
+[dev-dependencies]
+# The end-to-end tests start a real server in-process.
+talaan = { git = "https://github.com/talaan-dev/talaan", tag = "v0.1.0" }
+talaan-core = { git = "https://github.com/talaan-dev/talaan-core", tag = "v0.1.1" }
+talaan-store-redb = { git = "https://github.com/talaan-dev/talaan-store-redb", tag = "v0.1.1" }
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "json", "query"] }
+serde_json = "1.0.154"
+tempfile = "3.27.0"
