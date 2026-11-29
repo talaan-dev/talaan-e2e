@@ -70,6 +70,7 @@ async fn a_cluster_forms_refers_writes_to_the_leader_and_locks_everywhere() {
             secret: Some(SECRET.into()),
             secret_file: None,
             snapshot_every: None,
+            join: false,
             members: members.clone(),
         });
         cfg.resolve().unwrap();
