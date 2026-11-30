@@ -17,8 +17,12 @@ PG_PW="$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')"
 cleanup() {
   echo "--- authentik worker log (LDAP related):"; kubectl -n "$NS" logs deploy/authentik-worker 2>/dev/null | grep -iE "ldap" | tail -8 | cut -c1-300
   rm -f "$INNER" "${HEAD:-}" "${TAIL:-}"
-  kubectl delete namespace "$NS" --wait=false >/dev/null 2>&1
-  echo "cleanup: namespace $NS deleted"
+  if [ "${KEEP:-0}" = 1 ]; then
+    echo "KEEP=1: namespace $NS left for inspection (delete it with: kubectl delete ns $NS)"
+  else
+    kubectl delete namespace "$NS" --wait=false >/dev/null 2>&1
+    echo "cleanup: namespace $NS deleted"
+  fi
 }
 trap cleanup EXIT
 fail() { echo "FAIL: $*"; exit 1; }
@@ -29,7 +33,7 @@ kubectl create namespace "$NS" >/dev/null
 kubectl -n "$NS" create secret generic talaan --from-literal=admin-password="$ADMIN_PW" --from-literal=api-token="$TOKEN" >/dev/null
 kubectl -n "$NS" create secret generic authentik --from-literal=secret-key="$AK_SECRET" \
   --from-literal=bootstrap-token="$AK_TOKEN" --from-literal=pg-password="$PG_PW" >/dev/null
-helm install talaan oci://ghcr.io/talaan-dev/charts/talaan ${CHART_VERSION:+--version "$CHART_VERSION"} -n "$NS" \
+helm install talaan "${CHART:-oci://ghcr.io/talaan-dev/charts/talaan}" ${CHART_VERSION:+--version "$CHART_VERSION"} -n "$NS" \
   --set suffix="${SUFFIX//,/\\,}" --set persistence.storageClass="$STORAGE_CLASS" >/dev/null || fail "helm install"
 kubectl -n "$NS" apply -f - >/dev/null <<EOF
 apiVersion: apps/v1
@@ -162,8 +166,10 @@ BODY=$(jq -n --arg url "ldap://talaan.$NS.svc:389" --arg pw "$ADMIN_PW" --arg sf
   user_property_mappings: $um, group_property_mappings: $gm }')
 SRC=$(ak -d "$BODY" "$A/api/v3/sources/ldap/") || { echo "body: $BODY"; fail "create LDAP source"; }
 ok "LDAP source created (user mappings: $(echo "$UMAP" | jq length))"
-CHK=$(ak "$A/api/v3/sources/ldap/talaan/debug/" 2>/dev/null | head -c 200)
-[ -n "$CHK" ] && echo "  debug: $CHK"
+# Informational only: Authentik's own view of the source. Must not end the setup half with a
+# failed test (this half ends here, and its exit status is the pod's).
+DBG_CODE=$(curl -s -o /tmp/dbg -w '%{http_code}' -H "Authorization: Bearer $AK_TOKEN" "$A/api/v3/sources/ldap/talaan/debug/")
+if [ "$DBG_CODE" = 200 ]; then echo "  debug: $(head -c 200 /tmp/dbg)"; else echo "  NOTE: source debug answered $DBG_CODE: $(head -c 200 /tmp/dbg)"; fi
 
 echo "### SYNC ###"
 # (the host runs `ak ldap_sync talaan` on the worker here, as an admin would)

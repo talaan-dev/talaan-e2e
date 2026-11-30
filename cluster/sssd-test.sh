@@ -37,7 +37,7 @@ kubectl -n "$NS" create secret tls talaan-tls --cert="$PKI/tls.crt" --key="$PKI/
 kubectl -n "$NS" create configmap test-ca --from-file=ca.crt="$PKI/ca.crt" >/dev/null
 
 kubectl -n "$NS" create secret generic talaan --from-literal=admin-password="$ADMIN_PW" --from-literal=api-token="$TOKEN" >/dev/null
-helm install talaan oci://ghcr.io/talaan-dev/charts/talaan ${CHART_VERSION:+--version "$CHART_VERSION"} -n "$NS" \
+helm install talaan "${CHART:-oci://ghcr.io/talaan-dev/charts/talaan}" ${CHART_VERSION:+--version "$CHART_VERSION"} -n "$NS" \
   --set suffix="${SUFFIX//,/\\,}" --set persistence.storageClass="$STORAGE_CLASS" \
   --set ldaps.enabled=true --set ldaps.tlsSecret=talaan-tls \
   --set security.requireTlsForBind=true >/dev/null || fail "helm install"
