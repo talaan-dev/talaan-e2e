@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Throwaway integration test: a member added late to a 3-member cluster that already holds data
-# (ENTRIES users, default 6000, enough that Raft has taken a snapshot), the way the replication
-# guide adds one: `helm upgrade --set replicaCount=4`, then `talaan cluster add 4`. The new member
-# must catch up (by snapshot when the log was compacted), hold every entry, become a voter and
-# receive writes made after it joined.
+# (ENTRIES users, default 6000, enough that Raft has taken a snapshot). The chart keeps a cluster
+# odd, so it grows 3 -> 5: `helm upgrade --set replicaCount=5`, then `talaan cluster add 4` and
+# `cluster add 5`, one at a time. Each new member must catch up (by snapshot when the log was
+# compacted), hold every entry, become a voter and receive writes made after it joined.
 # Everything lives in namespace $NS and is deleted at the end, pass or fail.
 # CHART / CHART_VERSION / IMAGE_TAG as in raft-test.sh. RAFT_PORT (default 7946, chart >= 0.6.1):
 # Raft on its own port, plain (insecureRaft: a throwaway test).
@@ -19,7 +19,7 @@ TOKEN="$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')"
 CSECRET="$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')"
 cleanup() {
   echo "--- member logs (cluster related):"
-  for p in 0 1 2 3; do kubectl -n "$NS" logs "talaan-$p" 2>/dev/null | grep -iE "snapshot|join|added|learner|leader" | tail -3 | cut -c1-260; done
+  for p in 0 1 2 3 4; do kubectl -n "$NS" logs "talaan-$p" 2>/dev/null | grep -iE "snapshot|join|added|learner|leader" | tail -3 | cut -c1-260; done
   kubectl delete namespace "$NS" --wait=false >/dev/null 2>&1
   echo "cleanup: namespace $NS deleted"
 }
@@ -68,31 +68,34 @@ for p in 0 1 2; do
 done
 ok "all three members hold $N0"
 
-# The guide's steps: a fourth pod, then `cluster add 4` on the leader.
+# Two more pods (the chart refuses an even member count), then `cluster add` for each, in turn.
 helm upgrade talaan "$CHART" ${CHART_VERSION:+--version "$CHART_VERSION"} -n "$NS" --reuse-values \
-  --set replicaCount=4 >/dev/null || fail "helm upgrade to 4 replicas"
-for _ in $(seq 1 90); do [ "$(k get pod talaan-3 -o jsonpath='{.status.phase}' 2>/dev/null)" = Running ] && break; sleep 2; done
-[ "$(k get pod talaan-3 -o jsonpath='{.status.phase}' 2>/dev/null)" = Running ] || fail "talaan-3 not running"
+  --set replicaCount=5 >/dev/null || fail "helm upgrade to 5 replicas"
+for p in 3 4; do
+  for _ in $(seq 1 90); do [ "$(k get pod talaan-$p -o jsonpath='{.status.phase}' 2>/dev/null)" = Running ] && break; sleep 2; done
+  [ "$(k get pod talaan-$p -o jsonpath='{.status.phase}' 2>/dev/null)" = Running ] || fail "talaan-$p not running"
+done
 SCHEME=http # insecureRaft (a throwaway test); with raftTlsSecret it would be https
 RPORT=${RAFT_PORT:-8080}
-L=$(leader)
-start=$(date +%s)
-OUT=$(k exec "talaan-$((L - 1))" -- talaan --config /etc/talaan/talaan.toml cluster add 4 \
-  --raft-url "$SCHEME://$(HOST 3):$RPORT" --ldap-url "ldap://$(HOST 3):3389" --api-url "http://$(HOST 3):8080" 2>&1) \
-  || fail "cluster add 4: $OUT"
-ok "cluster add 4 answered in $(( $(date +%s) - start ))s: $(echo "$OUT" | tail -1 | cut -c1-160)"
+VOTERS="1, 2, 3"
+for p in 3 4; do
+  id=$((p + 1)); VOTERS="$VOTERS, $id"
+  L=$(leader); start=$(date +%s)
+  OUT=$(k exec "talaan-$((L - 1))" -- talaan --config /etc/talaan/talaan.toml cluster add "$id" \
+    --raft-url "$SCHEME://$(HOST $p):$RPORT" --ldap-url "ldap://$(HOST $p):3389" --api-url "http://$(HOST $p):8080" 2>&1) \
+    || fail "cluster add $id: $OUT"
+  ok "cluster add $id answered in $(( $(date +%s) - start ))s: $(echo "$OUT" | tail -1 | cut -c1-160)"
+  for _ in $(seq 1 300); do [ "$(people_on $p)" = "$N0" ] && break; sleep 2; done
+  N=$(people_on $p)
+  [ "$N" = "$N0" ] && ok "member $id caught up: $N entries, $(( $(date +%s) - start ))s after cluster add" \
+    || fail "member $id holds $N of $N0 after $(( $(date +%s) - start ))s"
+  for _ in $(seq 1 30); do status $p | has "voters: \[$VOTERS\]" && break; sleep 2; done
+  status $p | has "voters: \[$VOTERS\]" && ok "member $id is a voter: $(status $p | grep -m1 voters)" || fail "voters: $(status $p)"
+  k logs "talaan-$p" 2>/dev/null | has -i "snapshot" && ok "member $id was sent a snapshot (log line present)" \
+    || echo "  note: no snapshot line in talaan-$p's log (caught up from the log)"
+done
 
-# Caught up: every entry on the new member, and it votes.
-for _ in $(seq 1 300); do [ "$(people_on 3)" = "$N0" ] && break; sleep 2; done
-N3=$(people_on 3)
-[ "$N3" = "$N0" ] && ok "member 4 caught up: $N3 entries, $(( $(date +%s) - start ))s after cluster add" \
-  || fail "member 4 holds $N3 of $N0 after $(( $(date +%s) - start ))s"
-for _ in $(seq 1 30); do status 3 | has "voters: \[1, 2, 3, 4\]" && break; sleep 2; done
-status 3 | has "voters: \[1, 2, 3, 4\]" && ok "member 4 is a voter: $(status 3 | grep -m1 voters)" || fail "voters: $(status 3)"
-k logs talaan-3 2>/dev/null | has -i "snapshot" && ok "member 4 was sent a snapshot (log line present)" \
-  || echo "  note: no snapshot line in talaan-3's log (caught up from the log)"
-
-# A write after the join reaches it, and the leader's view equals its own.
+# A write after the joins reaches every member.
 L=$(leader)
 c ldapadd -x -H "ldap://talaan-$((L - 1)).talaan-headless:3389" -D "cn=admin,$SUFFIX" -w "$ADMIN_PW" >/dev/null 2>&1 <<LDIF || fail "write after join"
 dn: uid=after-join,ou=people,$SUFFIX
@@ -101,8 +104,9 @@ uid: after-join
 cn: After join
 sn: J
 LDIF
-for _ in $(seq 1 30); do [ "$(people_on 3)" = "$((N0 + 1))" ] && break; sleep 1; done
-[ "$(people_on 3)" = "$((N0 + 1))" ] && ok "a write made after the join reached member 4" || fail "member 4: $(people_on 3), want $((N0 + 1))"
-for p in 0 1 2; do [ "$(people_on $p)" = "$((N0 + 1))" ] || fail "talaan-$p: $(people_on $p)"; done
-ok "all four members hold $((N0 + 1))"
+for p in 0 1 2 3 4; do
+  for _ in $(seq 1 30); do [ "$(people_on $p)" = "$((N0 + 1))" ] && break; sleep 1; done
+  [ "$(people_on $p)" = "$((N0 + 1))" ] || fail "talaan-$p: $(people_on $p), want $((N0 + 1))"
+done
+ok "a write made after the joins reached all five members ($((N0 + 1)) entries each)"
 echo "ALL PASSED"
