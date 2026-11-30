@@ -144,14 +144,22 @@ for who in eve admin; do
   done
 done
 
-# ---- Storing an option on userPassword is refused, even for the admin (53 unwillingToPerform) ----
+# ---- No userPassword with an option is ever stored ----
+# LDAP: talaan-ldap drops attribute options on the way in, so `userPassword;x` arrives as a plain
+# userPassword value, which is hashed: refused (53), or accepted and then a working password.
 t ldapmodify -x -H ldap://localhost:3389 -D "$ADMIN" -y /work/admin-pw >/dev/null 2>&1 <<EOF
 dn: uid=alice,ou=people,$SUFFIX
 changetype: modify
 add: userPassword;x
-userPassword;x: plain-text
+userPassword;x: plain-text-$$
 EOF
-check "ldapmodify add userPassword;x" 53 "$?"
+rc=$?
+if [ "$rc" = 0 ]; then
+  t ldapwhoami -x -H ldap://localhost:3389 -D "uid=alice,ou=people,$SUFFIX" -w "plain-text-$$" >/dev/null 2>&1
+  check "LDAP userPassword;x: option dropped, stored as a hashed password (alice binds with it)" 0 "$?"
+else
+  check "LDAP userPassword;x refused" 53 "$rc"
+fi
 
 # ---- /api/v1/search (Basic user, Bearer token), plus asOf ----
 api_count() { # auth filter asof?
@@ -192,6 +200,30 @@ for who in eve admin; do
   for f in "${PROBES[@]}"; do check "ui $who $f" empty "$(ui_search "$user" "${PWFILE[$who]}" "$f")"; done
   check "ui $who (uid=alice) still found" found "$(ui_search "$user" "${PWFILE[$who]}" '(uid=alice)')"
 done
+
+# The classic web UI's editor takes `name: value` lines as typed: the admin adding
+# `userPassword;x` there must be refused (0.5.1 stored it unhashed).
+ui_edit_option() {
+  t bash -s "$ADMIN" /work/admin-pw "uid=alice,ou=people,$SUFFIX" <<'SH'
+set -u
+jar=$(mktemp); trap 'rm -f "$jar"' EXIT
+page=$(curl -s -c "$jar" localhost:8080/ui/login)
+csrf=$(sed -n 's/.*name="csrf" value="\([^"]*\)".*/\1/p' <<<"$page" | head -1)
+code=$(curl -s -o /dev/null -w '%{http_code}' -b "$jar" -c "$jar" --data-urlencode "user=$1" \
+  --data-urlencode "password@$2" --data-urlencode "csrf=$csrf" --data-urlencode "next=/ui/entry" localhost:8080/ui/login)
+[ "$code" = 303 ] || { echo "login $code"; exit; }
+page=$(curl -s -b "$jar" -G --data-urlencode "dn=$3" localhost:8080/ui/edit)
+csrf=$(sed -n 's/.*name="csrf" value="\([^"]*\)".*/\1/p' <<<"$page" | head -1)
+text=$(tr '\n' '\r' <<<"$page" | sed -n 's/.*<textarea[^>]*>\([^<]*\)<\/textarea>.*/\1/p' | tr '\r' '\n' \
+  | sed 's/&lt;/</g; s/&gt;/>/g; s/&quot;/"/g; s/&#39;/'"'"'/g; s/&amp;/\&/g')
+[ -n "$text" ] || { echo "no editor text"; exit; }
+code=$(curl -s -o /dev/null -w '%{http_code}' -b "$jar" --data-urlencode "dn=$3" \
+  --data-urlencode "text=$text
+userPassword;x: plain-web-x" --data-urlencode "csrf=$csrf" localhost:8080/ui/edit)
+[ "$code" = 303 ] && echo stored || echo refused
+SH
+}
+check "web editor: admin adding userPassword;x" refused "$(ui_edit_option)"
 
 # ---- MCP search_entries (Bearer token, Basic user), plus as_of ----
 mcp_count() { # auth filter asof?
