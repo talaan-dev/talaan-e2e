@@ -9,7 +9,14 @@ StartTLS with certificate checks, raw SASL PLAIN over LDAPS, paged results, Pass
 modify DN), HTTP and SCIM (including Entra/Okta-style PATCH). Covered: indexes at 5,000 entries,
 renames with group references, access rules, login lockout and rate limits, a primary with a
 read replica, several naming contexts, Keycloak's LDAP federation queries, independent webhook
-receivers, time travel, history, metrics, and backup with point-in-time restore.
+receivers, time travel, history, metrics, backup with point-in-time restore, and a three-member
+Raft cluster (formation, referrals, cluster-wide lockout).
+
+## Integration tests on a real cluster
+
+[`cluster/`](cluster) holds scripts that install Talaan from the published chart next to a real
+tool in a throwaway namespace, check it end to end, and delete the namespace: Keycloak, SSSD,
+Gitea, Grafana, Authentik and Nextcloud. See [cluster/README.md](cluster/README.md).
 
 ```sh
 cargo test
