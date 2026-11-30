@@ -74,9 +74,11 @@ apk add -q --no-cache curl jq openldap-clients >/dev/null 2>&1 || { echo "FAIL: 
 fail() { echo "FAIL: $*"; exit 1; }
 ok() { echo "PASS: $*"; }
 pod() { echo "http://talaan-$1.talaan-headless:8080"; }
+# /raft/* is on the Raft port when Raft has its own (RAFT_PORT), else on the HTTP port.
+rpod() { echo "http://talaan-$1.talaan-headless:${RAFT_PORT:-8080}"; }
 leader() { # member id of the leader, asked of any member that answers
   for p in 0 1 2; do
-    l=$(curl -s -m 3 -H "Authorization: Bearer $CSECRET" "$(pod $p)/raft/status" | jq -r '.leader // empty' 2>/dev/null)
+    l=$(curl -s -m 3 -H "Authorization: Bearer $CSECRET" "$(rpod $p)/raft/status" | jq -r '.leader // empty' 2>/dev/null)
     [ -n "$l" ] && { echo "$l"; return; }
   done
 }
@@ -148,7 +150,7 @@ INNER
 # The write loop prints KILL_NOW to stderr after 20 writes; then the leader pod is force-deleted.
 LPOD="talaan-$((L0 - 1))"
 k run tester --image=alpine:3.20 --restart=Never -i --rm --quiet \
-  --env="TOKEN=$TOKEN" --env="CSECRET=$CSECRET" --env="ADMIN_PW=$ADMIN_PW" --env="SUFFIX=$SUFFIX" --env="FORWARD=$FORWARD" \
+  --env="TOKEN=$TOKEN" --env="CSECRET=$CSECRET" --env="ADMIN_PW=$ADMIN_PW" --env="SUFFIX=$SUFFIX" --env="FORWARD=$FORWARD" --env="RAFT_PORT=$RAFT_PORT" \
   --command -- sh -s < "$INNER" 2> >(while read -r l; do
     if [ "$l" = KILL_NOW ]; then k delete pod "$LPOD" --grace-period=0 --force >/dev/null 2>&1; echo "  (hard-killed the leader pod $LPOD)"; else echo "$l"; fi; done) \
   | tee /tmp/raft-part1.$$ ; grep -q "ALL PASSED (part 1)" /tmp/raft-part1.$$ || { rm -f /tmp/raft-part1.$$; fail "part 1"; }
