@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Throwaway integration test: a member added late to a 3-member cluster that already holds data
-# (ENTRIES users, default 6000, enough that Raft has taken a snapshot). The chart keeps a cluster
+# (ENTRIES users, default 300) after Raft took snapshots (cluster.snapshotEvery=SNAPSHOT_EVERY,
+# default 100, so the log is compacted and a new member must be sent a snapshot). The chart keeps a cluster
 # odd, so it grows 3 -> 5: `helm upgrade --set replicaCount=5`, then `talaan cluster add 4` and
 # `cluster add 5`, one at a time. Each new member must catch up (by snapshot when the log was
 # compacted), hold every entry, become a voter and receive writes made after it joined.
@@ -12,7 +13,8 @@ RAFT_PORT=${RAFT_PORT-7946}
 NS=${NS:-talaan-latejoin-test}
 STORAGE_CLASS=${STORAGE_CLASS:-ceph-rbd-infra-k8s}
 CHART=${CHART:-oci://ghcr.io/talaan-dev/charts/talaan}
-ENTRIES=${ENTRIES:-6000}
+ENTRIES=${ENTRIES:-300}
+SNAPSHOT_EVERY=${SNAPSHOT_EVERY:-100}
 SUFFIX="dc=example,dc=org"
 ADMIN_PW="late-join-admin-$(date +%s)"
 TOKEN="$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')"
@@ -45,6 +47,7 @@ k create secret generic talaan --from-literal=admin-password="$ADMIN_PW" \
 helm install talaan "$CHART" ${CHART_VERSION:+--version "$CHART_VERSION"} -n "$NS" \
   --set suffix="${SUFFIX//,/\\,}" --set persistence.storageClass="$STORAGE_CLASS" \
   --set cluster.enabled=true --set replicaCount=3 ${IMAGE_TAG:+--set image.tag="$IMAGE_TAG"} \
+  --set cluster.snapshotEvery="$SNAPSHOT_EVERY" \
   ${RAFT_PORT:+--set cluster.raftPort="$RAFT_PORT" --set cluster.insecureRaft=true} >/dev/null || fail "helm install"
 k rollout status statefulset/talaan --timeout=300s >/dev/null || fail "members did not become ready"
 for _ in $(seq 1 30); do [ -n "$(leader)" ] && break; sleep 2; done
