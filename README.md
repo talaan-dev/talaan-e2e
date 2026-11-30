@@ -44,6 +44,6 @@ cargo run --release --bin bench -- --url ldap://127.0.0.1:3389 \
 ```
 
 Use a fresh data directory each time: the test adds users named `bench0`, `bench1`, ...
-Published results and the method: [Speed tests](https://github.com/talaan-dev/docs/blob/main/performance/benchmarks.md).
+Published results and the method: [Speed tests](https://talaan-dev.github.io/docs/performance/benchmarks.html).
 
 License: Apache-2.0
