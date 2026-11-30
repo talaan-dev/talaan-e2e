@@ -29,7 +29,7 @@ kubectl create namespace "$NS" >/dev/null
 kubectl -n "$NS" create secret generic talaan --from-literal=admin-password="$ADMIN_PW" --from-literal=api-token="$TOKEN" >/dev/null
 kubectl -n "$NS" create secret generic authentik --from-literal=secret-key="$AK_SECRET" \
   --from-literal=bootstrap-token="$AK_TOKEN" --from-literal=pg-password="$PG_PW" >/dev/null
-helm install talaan oci://ghcr.io/talaan-dev/charts/talaan ${CHART_VERSION:+--version "$CHART_VERSION"} -n "$NS" \
+helm install talaan "${CHART:-oci://ghcr.io/talaan-dev/charts/talaan}" ${CHART_VERSION:+--version "$CHART_VERSION"} -n "$NS" \
   --set suffix="${SUFFIX//,/\\,}" --set persistence.storageClass="$STORAGE_CLASS" >/dev/null || fail "helm install"
 kubectl -n "$NS" apply -f - >/dev/null <<EOF
 apiVersion: apps/v1
