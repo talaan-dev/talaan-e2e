@@ -2,13 +2,17 @@
 # Throwaway integration test: a 3-member Talaan Raft cluster from the Helm chart.
 # Forming, a leader, `talaan cluster status` from inside a pod, referrals on followers, a hard
 # kill of the leader during writes (no acknowledged write lost), the PDB, and a founder that
-# lost its volume refusing to start while the other two keep serving, then its replacement\n# under a new id (cluster.ordinalIds) joining with `talaan cluster add`.
+# lost its volume refusing to start while the other two keep serving, then its replacement
+# under a new id (cluster.ordinalIds) joining with `talaan cluster add`.
 # Everything lives in namespace $NS and is deleted at the end, pass or fail.
 # CHART: a chart reference or a packaged .tgz (default: the published chart).
 # PARTITION=1 (image >= 0.4.3): also cut the wiped founder off from its peers first.
 set -uo pipefail
 NS=${NS:-talaan-raft-test}
 STORAGE_CLASS=${STORAGE_CLASS:-ceph-rbd-infra-k8s}
+# PARTITION=1 lets the cut-off pod reach DNS only: the node-local DNS cache (NodeLocal DNSCache's
+# usual address) and kube-dns. Set DNS_IP if your cluster's node-local cache uses another address.
+DNS_IP=${DNS_IP:-169.254.25.10}
 CHART=${CHART:-oci://ghcr.io/talaan-dev/charts/talaan}
 INNER=$(mktemp)
 SUFFIX="dc=example,dc=org"
@@ -114,6 +118,7 @@ k run tester --image=alpine:3.20 --restart=Never -i --rm --quiet \
 rm -f /tmp/raft-part1.$$
 k rollout status statefulset/talaan --timeout=300s >/dev/null || fail "killed member did not come back"
 for i in $(seq 1 30); do [ "$(status 0 | grep -c 'voters: \[1, 2, 3\]')" = 1 ] && break; sleep 2; done
+status 0 | grep -q 'voters: \[1, 2, 3\]' || fail "the killed member did not rejoin: $(status 0 | head -2 | tr '\n' ' ')"
 ok "the killed member rejoined: $(status "${LPOD#talaan-}" | head -1)"
 
 # The founder loses its volume: it must refuse to start, and the others keep serving.
@@ -121,7 +126,7 @@ ok "the killed member rejoined: $(status "${LPOD#talaan-}" | head -1)"
 # its questions time out like in a real partition. It must wait ("only 1 of 3"), never form,
 # and refuse as usual once the partition ends.
 if [ "${PARTITION:-0}" = 1 ]; then
-  k apply -f - >/dev/null <<'NP' || fail "partition NetworkPolicy"
+  k apply -f - >/dev/null <<NP || fail "partition NetworkPolicy"
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata: { name: partition-talaan-0 }
@@ -130,7 +135,7 @@ spec:
   policyTypes: [Egress]
   egress:
     - to:
-        - ipBlock: { cidr: 169.254.25.10/32 }
+        - ipBlock: { cidr: ${DNS_IP}/32 }
         - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
           podSelector: { matchLabels: { k8s-app: kube-dns } }
       ports: [{ port: 53, protocol: UDP }, { port: 53, protocol: TCP }]

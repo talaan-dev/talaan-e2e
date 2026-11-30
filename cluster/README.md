@@ -18,7 +18,9 @@ namespace at the end, pass or fail. Run them where `kubectl` and `helm` reach th
 Settings: `NS` (namespace), `CHART_VERSION` (default: latest), `STORAGE_CLASS`. Every script also takes
 `CHART` (a chart reference or a packaged `.tgz`, e.g. an unreleased chart); `raft-test.sh` and
 `migrate-openldap-test.sh` also take `IMAGE_TAG`;
-`migrate-openldap-test.sh` takes `MIGRATE_VERSION` (default 0.4.0) and builds it in a pod (2 GiB). `sssd-test.sh`
+`migrate-openldap-test.sh` takes `MIGRATE_VERSION` (default 0.4.0) and builds it in a pod (2 GiB). `raft-test.sh` takes
+`PARTITION=1` (Talaan >= 0.4.3) and `DNS_IP` (the node-local DNS cache the cut-off pod may still reach,
+default `169.254.25.10`); `authentik-test.sh` takes `KEEP=1` (keep the namespace for inspection). `sssd-test.sh`
 also needs `openssl` where it runs, and the cluster must reach Debian's package mirrors.
 
 A new script follows the same shape: `trap cleanup EXIT` that deletes the namespace, the client
