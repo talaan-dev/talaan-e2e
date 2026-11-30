@@ -35,6 +35,8 @@ cleanup() {
 trap cleanup EXIT
 fail() { echo "FAIL: $*"; exit 1; }
 ok() { echo "PASS: $*"; }
+# grep -q exits on the first match; under pipefail the writer's SIGPIPE then fails the pipeline.
+has() { grep "$@" >/dev/null; }
 k() { kubectl -n "$NS" "$@"; }
 cli() { k exec "talaan-$1" -- talaan --config /etc/talaan/talaan.toml "${@:2}" 2>&1; }
 status() { cli "$1" cluster status; }
@@ -62,7 +64,7 @@ k create secret generic talaan --from-literal=admin-password="$ADMIN_PW" \
 helm install talaan "$OLD_CHART" ${OLD_VERSION:+--version "$OLD_VERSION"} -n "$NS" "${common[@]}" >/dev/null \
   || fail "helm install $OLD_CHART"
 k rollout status statefulset/talaan --timeout=300s >/dev/null || fail "0.4 members did not become ready"
-for i in $(seq 1 30); do status 0 | grep -q "voters: \[1, 2, 3\]" && break; sleep 2; done
+for i in $(seq 1 30); do status 0 | has "voters: \[1, 2, 3\]" && break; sleep 2; done
 ok "0.4 cluster: $(k get pod talaan-0 -o jsonpath='{.spec.containers[0].image}'), $(status 0 | head -1)"
 
 # A tester pod for LDAP and HTTPS checks from inside the cluster.
@@ -90,22 +92,29 @@ cn: $2
 sn: $2
 L
 }
-L=$(leader_pod)
-for i in $(seq 1 10); do add_user "$L" "before$i" >/dev/null || fail "write before$i"; done
-ok "10 users written on 0.4 (through the leader, talaan-$L)"
+# 0.4 has no forwarding: a write must reach the current leader. A fresh 0.4 cluster can still
+# re-elect, so on a failure find the leader again; "Already exists" means an earlier try landed.
+for i in $(seq 1 10); do
+  for try in 1 2 3 4 5; do
+    L=$(leader_pod); out=$(add_user "${L:-0}" "before$i")
+    echo "$out" | has -iE "adding new entry|already exists" && ! echo "$out" | has -iE "referral|unavailable" && break
+    [ "$try" = 5 ] && fail "write before$i: $out"; sleep 3
+  done
+done
+ok "10 users written on 0.4 (through the leader)"
 
 # 2. Upgrade: Raft on both ports, the new one with TLS.
 helm upgrade talaan "$NEW_CHART" ${NEW_VERSION:+--version "$NEW_VERSION"} -n "$NS" "${common[@]}" \
   --set cluster.raftPort="$RAFT_PORT" --set cluster.raftTlsSecret=talaan-raft-tls \
   --set cluster.moveRaftPort=true >/dev/null || fail "helm upgrade to $NEW_CHART (moving)"
 k rollout status statefulset/talaan --timeout=420s >/dev/null || fail "0.5 members did not become ready"
-for i in $(seq 1 30); do status 0 | grep -q "voters: \[1, 2, 3\]" && break; sleep 2; done
+for i in $(seq 1 30); do status 0 | has "voters: \[1, 2, 3\]" && break; sleep 2; done
 ok "upgraded: $(k get pod talaan-0 -o jsonpath='{.spec.containers[0].image}'), $(status 0 | head -1)"
 
 # 3. Move every member to its TLS Raft address.
 for p in 0 1 2; do
   out=$(cli 0 cluster move "$((p + 1))" --raft-url "https://talaan-$p.talaan-headless.$NS.svc:$RAFT_PORT")
-  echo "$out" | grep -qiE "error|refused|fail" && fail "move member $((p + 1)): $out"
+  echo "$out" | has -iE "error|refused|fail" && fail "move member $((p + 1)): $out"
 done
 S=$(status 0)
 [ "$(echo "$S" | grep -c "https://talaan-[0-2].talaan-headless.$NS.svc:$RAFT_PORT")" = 3 ] \
@@ -116,7 +125,7 @@ helm upgrade talaan "$NEW_CHART" ${NEW_VERSION:+--version "$NEW_VERSION"} -n "$N
   --set cluster.raftPort="$RAFT_PORT" --set cluster.raftTlsSecret=talaan-raft-tls \
   --set cluster.moveRaftPort=false >/dev/null || fail "helm upgrade (moveRaftPort=false)"
 k rollout status statefulset/talaan --timeout=420s >/dev/null || fail "members after closing the old port"
-for i in $(seq 1 40); do status 0 | grep -qE "leader [0-9]" && status 0 | grep -q "voters: \[1, 2, 3\]" && break; sleep 3; done
+for i in $(seq 1 40); do status 0 | has -E "leader [0-9]" && status 0 | has "voters: \[1, 2, 3\]" && break; sleep 3; done
 ok "Raft on $RAFT_PORT only: $(status 0 | head -1)"
 
 # 5. Checks.
@@ -140,7 +149,7 @@ ok "all 10 users written on 0.4 are on every member"
 
 for p in 0 1 2; do
   out=$(add_user "$p" "via$p")
-  echo "$out" | grep -qi "adding new entry" && ! echo "$out" | grep -qiE "referral|error" \
+  echo "$out" | has -i "adding new entry" && ! echo "$out" | has -iE "referral|error" \
     || fail "LDAP write through talaan-$p: $out"
 done
 for i in $(seq 1 20); do

@@ -6,6 +6,8 @@
 # under a new id (cluster.ordinalIds) joining with `talaan cluster add`.
 # Everything lives in namespace $NS and is deleted at the end, pass or fail.
 # CHART: a chart reference or a packaged .tgz (default: the published chart).
+# FORWARD_WRITES=true|false (chart >= 0.6.0): sets cluster.forwardWrites; the follower-write checks
+# follow the rendered config (on: 201/added, once everywhere; off: 503/referral, nothing written).
 # PARTITION=1 (image >= 0.4.3): also cut the wiped founder off from its peers first.
 set -uo pipefail
 NS=${NS:-talaan-raft-test}
@@ -29,6 +31,8 @@ cleanup() {
 trap cleanup EXIT
 fail() { echo "FAIL: $*"; exit 1; }
 ok() { echo "PASS: $*"; }
+# grep -q exits on the first match; under pipefail the writer's SIGPIPE then fails the pipeline.
+has() { grep "$@" >/dev/null; }
 k() { kubectl -n "$NS" "$@"; }
 status() { k exec "talaan-$1" -- talaan --config /etc/talaan/talaan.toml cluster status 2>&1; }
 
@@ -38,15 +42,16 @@ k create secret generic talaan --from-literal=admin-password="$ADMIN_PW" \
   --from-literal=api-token="$TOKEN" --from-literal=cluster-secret="$CSECRET" >/dev/null
 helm install talaan "$CHART" ${CHART_VERSION:+--version "$CHART_VERSION"} -n "$NS" \
   --set suffix="${SUFFIX//,/\\,}" --set persistence.storageClass="$STORAGE_CLASS" \
-  --set cluster.enabled=true --set replicaCount=3 ${IMAGE_TAG:+--set image.tag="$IMAGE_TAG"} >/dev/null || fail "helm install"
+  --set cluster.enabled=true --set replicaCount=3 ${IMAGE_TAG:+--set image.tag="$IMAGE_TAG"} \
+  ${FORWARD_WRITES:+--set cluster.forwardWrites="$FORWARD_WRITES"} >/dev/null || fail "helm install"
 k rollout status statefulset/talaan --timeout=300s >/dev/null || fail "members did not become ready"
 ok "3 members ready: $(k get pod talaan-0 -o jsonpath='{.spec.containers[0].image}'), podManagementPolicy=$(k get sts talaan -o jsonpath='{.spec.podManagementPolicy}')"
-k get pdb talaan -o jsonpath='{.spec.maxUnavailable}' 2>/dev/null | grep -qx 1 && ok "PodDisruptionBudget maxUnavailable=1" || fail "PDB"
+k get pdb talaan -o jsonpath='{.spec.maxUnavailable}' 2>/dev/null | has -x 1 && ok "PodDisruptionBudget maxUnavailable=1" || fail "PDB"
 
 # A leader, the same view from every member, through the CLI inside each pod.
-for i in $(seq 1 30); do status 0 | grep -q "leader [123]" && break; sleep 2; done
+for i in $(seq 1 30); do status 0 | has "leader [123]" && break; sleep 2; done
 S0=$(status 0); echo "$S0" | sed 's/^/  /'
-echo "$S0" | grep -q "voters: \[1, 2, 3\]" && ok "cluster status (talaan-0): three voters" || fail "status: $S0"
+echo "$S0" | has "voters: \[1, 2, 3\]" && ok "cluster status (talaan-0): three voters" || fail "status: $S0"
 L0=$(echo "$S0" | sed -n 's/.*leader \([0-9]\).*/\1/p')
 for p in 1 2; do
   [ "$(status $p | sed -n 's/.*leader \([0-9]\).*/\1/p')" = "$L0" ] || fail "talaan-$p sees another leader: $(status $p | head -1)"
@@ -55,6 +60,9 @@ ok "every member agrees: leader is member $L0 (pod talaan-$((L0 - 1)))"
 FORMED=$(for p in 0 1 2; do k logs "talaan-$p" 2>/dev/null | grep -ciE "formed|forming the cluster" | sed "s/^/$p:/"; done | tr '\n' ' ')
 echo "  form log lines per pod: $FORMED"
 
+# Followers forward writes when the rendered config says so (chart >= 0.6.0, cluster.forwardWrites).
+FORWARD=$(k get configmap -o yaml | grep -cE 'forward_writes *= *true' | sed 's/^[1-9][0-9]*$/1/')
+echo "  write forwarding: $([ "$FORWARD" = 1 ] && echo on || echo off)"
 cat > "$INNER" <<'INNER'
 apk add -q --no-cache curl jq openldap-clients >/dev/null 2>&1 || { echo "FAIL: apk"; exit 1; }
 fail() { echo "FAIL: $*"; exit 1; }
@@ -67,12 +75,23 @@ leader() { # member id of the leader, asked of any member that answers
   done
 }
 user() { echo "{\"userName\":\"$1\",\"name\":{\"givenName\":\"U\",\"familyName\":\"$1\"},\"password\":\"Pass-$1-123\"}"; }
+# How many users named $2 member $1 holds (by its own local view).
+count_on() { curl -s -m 5 -H "Authorization: Bearer $TOKEN" "$(pod "$1")/scim/v2/Users?filter=userName%20eq%20%22$2%22" | jq -r '.totalResults // 0'; }
+counts() { echo "$(count_on 0 "$1")$(count_on 1 "$1")$(count_on 2 "$1")"; }
 scim_to() { curl -s -m 5 -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $TOKEN" -H 'content-type: application/scim+json' -d "$(user "$2")" "$(pod "$1")/scim/v2/Users"; }
 
 L=$(leader); [ -n "$L" ] || fail "no leader"
 F=$(( L % 3 ))  # a follower's pod ordinal
-# A follower refuses writes and names the leader.
-C=$(scim_to "$F" via-follower); [ "$C" = 503 ] && ok "SCIM write on a follower: 503" || fail "follower SCIM write gave $C"
+# 0.4 (or forwardWrites=false): a follower refuses writes and names the leader. 0.5: it forwards them.
+C=$(scim_to "$F" via-follower)
+if [ "$FORWARD" = 1 ]; then
+  [ "$C" = 201 ] && ok "SCIM write on a follower: forwarded, 201" || fail "follower SCIM write gave $C (forwarding on)"
+  [ "$(count_on "$F" via-follower)" = 1 ] && ok "the follower reads its forwarded write back at once" || fail "read-your-writes on talaan-$F"
+  for i in $(seq 1 20); do [ "$(counts via-follower)" = 111 ] && break; sleep 1; done
+  [ "$(counts via-follower)" = 111 ] && ok "the forwarded SCIM write landed exactly once on every member" || fail "via-follower per member: $(counts via-follower)"
+else
+  [ "$C" = 503 ] && ok "SCIM write on a follower: 503" || fail "follower SCIM write gave $C"
+fi
 R=$(ldapadd -x -H "ldap://talaan-$F.talaan-headless:3389" -D "cn=admin,$SUFFIX" -w "$ADMIN_PW" 2>&1 <<LDIF
 dn: uid=ldapref,ou=people,$SUFFIX
 objectClass: inetOrgPerson
@@ -81,7 +100,19 @@ cn: ldapref
 sn: ldapref
 LDIF
 )
-echo "$R" | grep -qi "referral" && ok "LDAP write on a follower: referral to $(echo "$R" | grep -io 'ldap://[^ ]*' | head -1)" || fail "no referral: $R"
+if [ "$FORWARD" = 1 ]; then
+  echo "$R" | grep -qi "adding new entry" && ! echo "$R" | grep -qiE "referral|error" \
+    && ok "LDAP write on a follower: forwarded" || fail "LDAP write on a follower (forwarding on): $R"
+  for i in $(seq 1 20); do [ "$(counts ldapref)" = 111 ] && break; sleep 1; done
+  [ "$(counts ldapref)" = 111 ] && ok "the forwarded LDAP write landed exactly once on every member" || fail "ldapref per member: $(counts ldapref)"
+else
+  LURL="ldap://talaan-$((L - 1)).talaan-headless"
+  echo "$R" | grep -qi "referral" && echo "$R" | grep -qi "$LURL" \
+    && ok "LDAP write on a follower: referral to the leader ($LURL)" || fail "no referral to $LURL: $R"
+  sleep 3
+  [ "$(counts via-follower)$(counts ldapref)" = 000000 ] && ok "forwarding off: the refused writes were applied nowhere" \
+    || fail "refused writes landed: via-follower $(counts via-follower), ldapref $(counts ldapref)"
+fi
 # Through the Service: whichever member answers.
 SVC=$(for i in 1 2 3 4 5 6; do curl -s -o /dev/null -w '%{http_code} ' -H "Authorization: Bearer $TOKEN" -H 'content-type: application/scim+json' -d "$(user svc$i)" http://talaan:8080/scim/v2/Users; done)
 echo "  6 SCIM writes through the talaan Service: $SVC"
@@ -111,14 +142,14 @@ INNER
 # The write loop prints KILL_NOW to stderr after 20 writes; then the leader pod is force-deleted.
 LPOD="talaan-$((L0 - 1))"
 k run tester --image=alpine:3.20 --restart=Never -i --rm --quiet \
-  --env="TOKEN=$TOKEN" --env="CSECRET=$CSECRET" --env="ADMIN_PW=$ADMIN_PW" --env="SUFFIX=$SUFFIX" \
+  --env="TOKEN=$TOKEN" --env="CSECRET=$CSECRET" --env="ADMIN_PW=$ADMIN_PW" --env="SUFFIX=$SUFFIX" --env="FORWARD=$FORWARD" \
   --command -- sh -s < "$INNER" 2> >(while read -r l; do
     if [ "$l" = KILL_NOW ]; then k delete pod "$LPOD" --grace-period=0 --force >/dev/null 2>&1; echo "  (hard-killed the leader pod $LPOD)"; else echo "$l"; fi; done) \
   | tee /tmp/raft-part1.$$ ; grep -q "ALL PASSED (part 1)" /tmp/raft-part1.$$ || { rm -f /tmp/raft-part1.$$; fail "part 1"; }
 rm -f /tmp/raft-part1.$$
 k rollout status statefulset/talaan --timeout=300s >/dev/null || fail "killed member did not come back"
 for i in $(seq 1 30); do [ "$(status 0 | grep -c 'voters: \[1, 2, 3\]')" = 1 ] && break; sleep 2; done
-status 0 | grep -q 'voters: \[1, 2, 3\]' || fail "the killed member did not rejoin: $(status 0 | head -2 | tr '\n' ' ')"
+status 0 | has 'voters: \[1, 2, 3\]' || fail "the killed member did not rejoin: $(status 0 | head -2 | tr '\n' ' ')"
 ok "the killed member rejoined: $(status "${LPOD#talaan-}" | head -1)"
 
 # The founder loses its volume: it must refuse to start, and the others keep serving.
@@ -145,14 +176,15 @@ fi
 k delete pvc data-talaan-0 --wait=false >/dev/null 2>&1
 k delete pod talaan-0 --grace-period=0 --force >/dev/null 2>&1
 if [ "${PARTITION:-0}" = 1 ]; then
-  logs0() { k logs talaan-0 2>/dev/null; k logs talaan-0 --previous 2>/dev/null; }
-  for i in $(seq 1 60); do logs0 | grep -q "only 1 of 3 members" && break; sleep 3; done
-  logs0 | grep -q "only 1 of 3 members" \
+  # Always 0: `--previous` fails when the container never restarted, and pipefail would carry that.
+  logs0() { k logs talaan-0 2>/dev/null; k logs talaan-0 --previous 2>/dev/null; true; }
+  for i in $(seq 1 60); do logs0 | has "only 1 of 3 members" && break; sleep 3; done
+  logs0 | has "only 1 of 3 members" \
     && ok "partitioned wiped founder waits: $(logs0 | grep -o 'only 1 of 3 members[^"]*' | tail -1 | cut -c1-90)" \
     || fail "partitioned wiped founder did not wait for a majority: $(logs0 | grep -iE 'error|form|leader' | tail -2 | cut -c1-200)"
-  logs0 | grep -qiE "id=1 becomes leader|forming the cluster" && fail "the partitioned wiped founder formed a cluster"
+  logs0 | has -iE "id=1 becomes leader|forming the cluster" && fail "the partitioned wiped founder formed a cluster"
   S1=$(status 1)
-  echo "$S1" | grep -q "voters: \[1, 2, 3\]" && ! echo "$S1" | grep -q "leader 1;" \
+  echo "$S1" | has "voters: \[1, 2, 3\]" && ! echo "$S1" | has "leader 1;" \
     && ok "no second cluster: talaan-1 still sees voters [1, 2, 3] and a leader other than 1" \
     || fail "cluster view changed during the partition: $(echo "$S1" | head -2 | tr '\n' ' ')"
   k delete networkpolicy partition-talaan-0 >/dev/null 2>&1
@@ -162,8 +194,8 @@ fi
 # whose text also says "a lost founder").
 REFUSED="already belongs to a cluster"
 for i in $(seq 1 60); do
-  k logs talaan-0 2>/dev/null | grep -q "$REFUSED" && break
-  k logs talaan-0 --previous 2>/dev/null | grep -q "$REFUSED" && break
+  k logs talaan-0 2>/dev/null | has "$REFUSED" && break
+  k logs talaan-0 --previous 2>/dev/null | has "$REFUSED" && break
   sleep 3
 done
 MSG=$( (k logs talaan-0 2>/dev/null; k logs talaan-0 --previous 2>/dev/null) | grep "$REFUSED" | tail -1 | grep -o "$REFUSED[^\"]*" | cut -c1-160)
@@ -186,8 +218,8 @@ CODE=$(k run w --image=curlimages/curl:8.10.1 --restart=Never -i --rm --quiet --
 # Part 3: replace the wiped founder under a NEW id (cluster.ordinalIds), the documented flow.
 CLI() { k exec "talaan-$1" -- talaan --config /etc/talaan/talaan.toml "${@:2}" 2>&1; }
 CLI 1 cluster remove 1 | tail -1
-for i in $(seq 1 30); do status 1 | grep -q "voters: \[2, 3\]" && break; sleep 2; done
-status 1 | grep -q "voters: \[2, 3\]" && ok "member 1 removed: $(status 1 | head -1)" || fail "remove 1: $(status 1 | head -3)"
+for i in $(seq 1 30); do status 1 | has "voters: \[2, 3\]" && break; sleep 2; done
+status 1 | has "voters: \[2, 3\]" && ok "member 1 removed: $(status 1 | head -1)" || fail "remove 1: $(status 1 | head -3)"
 # A prober writes every second to whichever member takes it, so the write pause is measured.
 k run probe --image=curlimages/curl:8.10.1 --restart=Never --env="TOKEN=$TOKEN" --command -- sh -c '
   i=0; while true; do i=$((i+1)); r=fail
@@ -201,12 +233,12 @@ helm upgrade talaan "$CHART" ${CHART_VERSION:+--version "$CHART_VERSION"} -n "$N
   --set-json 'cluster.ordinalIds={"0":7}' >/dev/null || fail "helm upgrade ordinalIds"
 # talaan-0 is crash-looping, which can stall a rolling update: recreate it on the new revision.
 sleep 5; k delete pod talaan-0 --grace-period=0 --force >/dev/null 2>&1
-for i in $(seq 1 60); do k logs talaan-0 2>/dev/null | grep -qiE "waiting|join|cluster add" && break; sleep 3; done
+for i in $(seq 1 60); do k logs talaan-0 2>/dev/null | has -iE "waiting|join|cluster add" && break; sleep 3; done
 echo "  talaan-0 now: $(k logs talaan-0 2>/dev/null | grep -iE 'cluster|join|wait' | tail -1 | cut -c1-200)"
 CLI 1 cluster add 7 --raft-url http://talaan-0.talaan-headless:8080 \
   --ldap-url ldap://talaan-0.talaan-headless:3389 --api-url http://talaan-0.talaan-headless:8080 | tail -1
-for i in $(seq 1 60); do status 1 | grep -q "voters: \[2, 3, 7\]" && break; sleep 3; done
-status 1 | grep -q "voters: \[2, 3, 7\]" && ok "talaan-0 is back as member 7: $(status 1 | head -1)" || fail "add 7: $(status 1 | head -3)"
+for i in $(seq 1 60); do status 1 | has "voters: \[2, 3, 7\]" && break; sleep 3; done
+status 1 | has "voters: \[2, 3, 7\]" && ok "talaan-0 is back as member 7: $(status 1 | head -1)" || fail "add 7: $(status 1 | head -3)"
 k rollout status statefulset/talaan --timeout=300s >/dev/null || fail "rollout after ordinalIds"
 P=$(k logs probe 2>/dev/null | awk -v t0="$T0" '$1>=t0{ if($2=="fail"){ if(!s)s=$1; e=$1 } else if(s){ g=e-s+1; if(g>m)m=g; tot+=g; s=0 } } END{ if(s){g=e-s+1; if(g>m)m=g; tot+=g} printf "longest write pause %ds, %ds without writes in total", m, tot }')
 k delete pod probe --grace-period=0 --force >/dev/null 2>&1
@@ -217,7 +249,7 @@ names() { k run "n$1" --image=curlimages/curl:8.10.1 --restart=Never -i --rm --q
   curl -s -H "Authorization: Bearer $TOKEN" "http://talaan-$1.talaan-headless:8080/scim/v2/Users?count=10000" \
   | grep -o '"userName":"[^"]*"' | sort; }
 for i in $(seq 1 20); do N0=$(names 0); N1=$(names 1); [ -n "$N0" ] && [ "$N0" = "$N1" ] && break; sleep 3; done
-[ -n "$N0" ] && [ "$N0" = "$N1" ] && echo "$N0" | grep -q '"afterwipe"' \
+[ -n "$N0" ] && [ "$N0" = "$N1" ] && echo "$N0" | has '"afterwipe"' \
   && ok "member 7 holds the same $(echo "$N0" | wc -l) users as member 2, afterwipe included" \
   || fail "member 7 differs: $(diff <(echo "$N0") <(echo "$N1") | head -5 | tr '\n' ' ')"
 echo "ALL PASSED"

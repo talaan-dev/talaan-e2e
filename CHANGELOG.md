@@ -14,10 +14,38 @@ All notable changes to this project are documented here. The format follows
 - `cluster/migrate-openldap-test.sh`: OpenLDAP with `{SSHA}`, `{CRYPT}$6$` and `{MD5}` users -> talaan-migrate ->
   Talaan: dry-run report, write, idempotent re-run, logins, `{MD5}` refused, Argon2id upgrade, group members.
 - Every `cluster/` test takes `CHART` (a chart reference or a packaged `.tgz`, e.g. an unreleased chart).
+- `cluster/upgrade-05-test.sh`: a 0.4 Raft cluster upgraded to 0.5 and moved to Raft on its own TLS port
+  (`cluster move`), then: TLS verified against the CA, plain `http://` refused, `/raft` gone from the HTTP port,
+  every user kept, and an LDAP write through each pod (forwarded by followers) landing exactly once.
+- `cluster/seed-test.sh`: a cluster started from a single server's data with `cluster.seedFrom`; a restart of
+  member 1 ignores `TALAAN_SEED_FROM` and does not seed again.
+- `hosts/compact-seed-test.sh` (podman): `MODE=restore` seeds a cluster from a point-in-time restore;
+  `MODE=compact` checks that seeding refuses a compacted store.
+- `cluster/raft-test.sh`: `FORWARD_WRITES=true|false` (chart >= 0.6.0). On: a follower's SCIM write returns
+  `201`, reads back on that follower at once, and it and a follower LDAP write land exactly once on every member.
+  Off: `503` (SCIM) and a referral naming the leader (LDAP), and neither write is applied anywhere.
+- `cluster/selftest-has.sh`: shows that the `has` helper catches a log line under `pipefail` where
+  `| grep -q` misses it (no Kubernetes needed).
 
 ### Fixed
 - `cluster/authentik-test.sh`: the source debug check is informational (it ended the setup half with a failed
   test); `KEEP=1` keeps the namespace for inspection.
+- Every `producer | grep -q` check in a `pipefail` script now uses `has` (`grep "$@" >/dev/null`). `grep -q`
+  exits on its first match; when the producer (`kubectl logs`, `talaan cluster status`, ...) was still writing,
+  it got SIGPIPE and the pipeline failed, so a matching line read as missing. The scripts run inside test pods
+  (`sh -s`, no `pipefail`) are unaffected.
+- `cluster/seed-test.sh`: waits for the restarted pod itself (`rollout status` could return before it was
+  replaced), then polls for the log line.
+- `cluster/upgrade-05-test.sh`: writes on 0.4 retry against the current leader (a fresh 0.4 cluster can still
+  re-elect, and 0.4 followers do not forward).
+
+### Validity of earlier results
+- `cluster/raft-test.sh` with `PARTITION=1`: the check "the partitioned wiped founder did not form a cluster"
+  could not be trusted to fail before this fix. Its pipeline read a match as no match in two ways: SIGPIPE
+  after `grep -q`'s early exit, and the exit status of `kubectl logs --previous` (an error when the container
+  never restarted). Its passes on Talaan 0.4.3 and 0.4.4 are **not evidence**. The first validated run of
+  that check is on Talaan 0.5.0 (chart 0.6.0). The positive check in the same block ("waits for a majority")
+  could only fail falsely, so its passes stand.
 
 ## [0.3.0] - 2026-11-30
 

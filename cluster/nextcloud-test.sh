@@ -20,6 +20,8 @@ cleanup() {
 trap cleanup EXIT
 fail() { echo "FAIL: $*"; exit 1; }
 ok() { echo "PASS: $*"; }
+# grep -q exits on the first match; under pipefail the writer's SIGPIPE then fails the pipeline.
+has() { grep "$@" >/dev/null; }
 
 kubectl wait --for=delete "namespace/$NS" --timeout=300s >/dev/null 2>&1
 kubectl create namespace "$NS" >/dev/null
@@ -59,8 +61,8 @@ EOF
 kubectl -n "$NS" rollout status statefulset/talaan --timeout=180s >/dev/null || fail "talaan did not start"
 kubectl -n "$NS" rollout status deploy/nextcloud --timeout=300s >/dev/null || fail "nextcloud did not start"
 occ() { kubectl -n "$NS" exec deploy/nextcloud -- runuser -u www-data -- php occ "$@"; }
-for i in $(seq 1 90); do occ status --output=json 2>/dev/null | grep -q '"installed":true' && break; sleep 3; done
-occ status --output=json | grep -q '"installed":true' || fail "nextcloud did not finish installing"
+for i in $(seq 1 90); do occ status --output=json 2>/dev/null | has '"installed":true' && break; sleep 3; done
+occ status --output=json | has '"installed":true' || fail "nextcloud did not finish installing"
 ok "talaan $(kubectl -n "$NS" get pod talaan-0 -o jsonpath='{.spec.containers[0].image}') and nextcloud installed"
 
 # The LDAP app, configured with occ as an admin would.
@@ -86,7 +88,7 @@ set_ldap ldapExpertUUIDGroupAttr entryUUID
 set_ldap turnOnPasswordChange 0
 set_ldap ldapConfigurationActive 1
 T=$(occ ldap:test-config "$C") ; echo "  $T"
-echo "$T" | grep -qi "valid" && ok "occ ldap:test-config: $T" || fail "test-config: $T"
+echo "$T" | has -i "valid" && ok "occ ldap:test-config: $T" || fail "test-config: $T"
 
 cat > "$INNER" <<'INNER'
 T=http://talaan:8080; N=http://nextcloud

@@ -21,6 +21,8 @@ cleanup() {
 trap cleanup EXIT
 fail() { echo "FAIL: $*"; exit 1; }
 ok() { echo "PASS: $*"; }
+# grep -q exits on the first match; under pipefail the writer's SIGPIPE then fails the pipeline.
+has() { grep "$@" >/dev/null; }
 k() { kubectl -n "$NS" "$@"; }
 
 kubectl wait --for=delete "namespace/$NS" --timeout=300s >/dev/null 2>&1
@@ -140,29 +142,29 @@ k exec migrate -- sh -c "printf old-admin-pw > /tmp/old.pw; printf '%s' '$ADMIN_
 FROM="--from ldap://openldap:389 --base dc=corp,dc=com --bind-dn cn=admin,dc=corp,dc=com --password-file /tmp/old.pw --source openldap --suffix-map dc=corp,dc=com $SUFFIX"
 
 DRY=$(k exec migrate -- sh -c "talaan-migrate $FROM --dry-run 2>&1"); echo "$DRY" | sed 's/^/  | /'
-echo "$DRY" | grep -q "Result: ready." || fail "dry run not ready"
-echo "$DRY" | grep -q "{SSHA}: kept; needs Talaan 0.4.0+" && echo "$DRY" | grep -q "{CRYPT-SHA512}: kept" \
-  && echo "$DRY" | grep -q "{MD5}: NOT usable" && ok "dry run: SSHA and CRYPT kept, MD5 needs a new password" || fail "dry-run password fates"
+echo "$DRY" | has "Result: ready." || fail "dry run not ready"
+echo "$DRY" | has "{SSHA}: kept; needs Talaan 0.4.0+" && echo "$DRY" | has "{CRYPT-SHA512}: kept" \
+  && echo "$DRY" | has "{MD5}: NOT usable" && ok "dry run: SSHA and CRYPT kept, MD5 needs a new password" || fail "dry-run password fates"
 
 RUN=$(k exec migrate -- sh -c "talaan-migrate $FROM --to ldap://talaan:389 --to-bind-dn cn=admin,$SUFFIX --to-password-file /tmp/talaan.pw 2>&1 | tail -2")
-echo "$RUN" | grep -qE "[1-9][0-9]* added.* 0 failed" && ok "written: $(echo "$RUN" | tail -1)" || fail "write: $RUN"
+echo "$RUN" | has -E "[1-9][0-9]* added.* 0 failed" && ok "written: $(echo "$RUN" | tail -1)" || fail "write: $RUN"
 RUN2=$(k exec migrate -- sh -c "talaan-migrate $FROM --to ldap://talaan:389 --to-bind-dn cn=admin,$SUFFIX --to-password-file /tmp/talaan.pw 2>&1 | tail -1")
-echo "$RUN2" | grep -qE "^Written: 0 added, 0 updated, [0-9]+ already there.* 0 failed" && ok "second run skips everything: $RUN2" || fail "re-run: $RUN2"
+echo "$RUN2" | has -E "^Written: 0 added, 0 updated, [0-9]+ already there.* 0 failed" && ok "second run skips everything: $RUN2" || fail "re-run: $RUN2"
 
 who() { k exec migrate -- ldapwhoami -x -H ldap://talaan:389 -D "uid=$1,ou=people,$SUFFIX" -w "$2" 2>&1; }
-who alice alice-old-pw | grep -q "dn:uid=alice" && ok "alice logs in with her old {SSHA} password" || fail "alice: $(who alice alice-old-pw)"
-who bob bob-old-pw | grep -q "dn:uid=bob" && ok "bob logs in with his old {CRYPT}\$6\$ password" || fail "bob: $(who bob bob-old-pw)"
+who alice alice-old-pw | has "dn:uid=alice" && ok "alice logs in with her old {SSHA} password" || fail "alice: $(who alice alice-old-pw)"
+who bob bob-old-pw | has "dn:uid=bob" && ok "bob logs in with his old {CRYPT}\$6\$ password" || fail "bob: $(who bob bob-old-pw)"
 # Captured first: ldapwhoami exits 49 here, which pipefail would turn into a failed grep.
 C=$(who carol carol-old-pw)
-echo "$C" | grep -qi "invalid credentials" && ok "carol ({MD5}) is refused: needs a new password" || fail "carol: $C"
-who alice alice-old-pw | grep -q "dn:uid=alice" && ok "alice logs in again (after the upgrade)" || fail "alice second login"
+echo "$C" | has -i "invalid credentials" && ok "carol ({MD5}) is refused: needs a new password" || fail "carol: $C"
+who alice alice-old-pw | has "dn:uid=alice" && ok "alice logs in again (after the upgrade)" || fail "alice second login"
 
 # The upgrade shows in the change log (the backup is the only place hashes leave Talaan).
 B=$(k run b --image=curlimages/curl:8.10.1 --restart=Never -i --rm --quiet -- \
   curl -s -H "Authorization: Bearer $TOKEN" "http://talaan:8080/api/v1/backup?after=0&limit=1000")
-echo "$B" | grep "uid=alice" | grep -q "ARGON2" && ok "alice's hash was upgraded to Argon2id at login" || fail "no Argon2id upgrade for alice in the log"
+echo "$B" | grep "uid=alice" | has "ARGON2" && ok "alice's hash was upgraded to Argon2id at login" || fail "no Argon2id upgrade for alice in the log"
 M=$(k exec migrate -- ldapsearch -x -LLL -H ldap://talaan:389 -D "cn=admin,$SUFFIX" -w "$ADMIN_PW" \
   -b "cn=staff,ou=groups,$SUFFIX" -s base member)
-echo "$M" | grep -q "uid=alice,ou=people,$SUFFIX" && echo "$M" | grep -q "uid=bob,ou=people,$SUFFIX" \
+echo "$M" | has "uid=alice,ou=people,$SUFFIX" && echo "$M" | has "uid=bob,ou=people,$SUFFIX" \
   && ok "group members rewritten to the new suffix" || fail "members: $M"
 echo "ALL PASSED"

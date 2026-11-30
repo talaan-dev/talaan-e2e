@@ -32,6 +32,8 @@ cleanup() {
 trap cleanup EXIT
 fail() { echo "FAIL: $*"; for c in single m1 m2 m3; do podman logs "cs-$c-$$" 2>&1 | tail -3 | cut -c1-220; done; exit 1; }
 ok() { echo "PASS: $*"; }
+# grep -q exits on the first match; under pipefail the writer's SIGPIPE then fails the pipeline.
+has() { grep "$@" >/dev/null; }
 
 podman network create "$NET" >/dev/null || fail "network"
 for d in single copy restored m1 m2 m3 etc; do mkdir -p "$WORK/$d"; done
@@ -89,7 +91,7 @@ ID1=$(scim "'http://single:8080/scim/v2/Users?filter=userName%20eq%20%22u1%22'" 
 scim "-X PATCH -d '{\"schemas\":[\"urn:ietf:params:scim:api:messages:2.0:PatchOp\"],\"Operations\":[{\"op\":\"replace\",\"path\":\"name.familyName\",\"value\":\"After\"}]}' http://single:8080/scim/v2/Users/$ID1" >/dev/null
 scim "-d '$(user u6 After)' http://single:8080/scim/v2/Users" >/dev/null
 BEFORE=$(users single); N0=$(events single)
-echo "$BEFORE" | grep -q "^u1=After$" && [ "$(echo "$BEFORE" | wc -l)" = 6 ] \
+echo "$BEFORE" | has "^u1=After$" && [ "$(echo "$BEFORE" | wc -l)" = 6 ] \
   && ok "single server $IMAGE: 6 users, u1 changed after T=$T, $N0 events" || fail "seed data: $BEFORE"
 
 # 2. Stop it, copy the data, compact the copy offline.
@@ -114,8 +116,8 @@ fi
 # 3. A new cluster seeded from the compacted copy.
 run m1 m1 m1.toml serve --seed-from /seed/talaan.redb
 if [ "$MODE" = compact ]; then
-  for i in $(seq 1 30); do podman logs "cs-m1-$$" 2>&1 | grep -q "compacted log" && break; sleep 1; done
-  podman logs "cs-m1-$$" 2>&1 | grep -q "compacted log" \
+  for i in $(seq 1 30); do podman logs "cs-m1-$$" 2>&1 | has "compacted log" && break; sleep 1; done
+  podman logs "cs-m1-$$" 2>&1 | has "compacted log" \
     && ok "seeding REFUSES a compacted copy: $(podman logs "cs-m1-$$" 2>&1 | grep -o 'the source skips[^"]*' | head -1)" \
     || fail "seeding a compacted copy was not refused"
   echo "ALL PASSED (compact: refused, as expected)"; exit 0
@@ -126,11 +128,11 @@ ready m2 && ready m3 || fail "m2/m3 not ready"
 for id in 2 3; do
   out=$(podman exec "cs-m1-$$" talaan --config /etc/talaan/m1.toml cluster add "$id" \
     --raft-url "http://m$id:8080" --ldap-url "ldap://m$id:3389" --api-url "http://m$id:8080" 2>&1)
-  echo "$out" | grep -qiE "error|refused" && fail "cluster add $id: $out"
+  echo "$out" | has -iE "error|refused" && fail "cluster add $id: $out"
 done
-for i in $(seq 1 30); do podman exec "cs-m1-$$" talaan --config /etc/talaan/m1.toml cluster status 2>&1 | grep -q "voters: \[1, 2, 3\]" && break; sleep 2; done
+for i in $(seq 1 30); do podman exec "cs-m1-$$" talaan --config /etc/talaan/m1.toml cluster status 2>&1 | has "voters: \[1, 2, 3\]" && break; sleep 2; done
 S=$(podman exec "cs-m1-$$" talaan --config /etc/talaan/m1.toml cluster status 2>&1)
-echo "$S" | grep -q "voters: \[1, 2, 3\]" && ok "seeded cluster: $(echo "$S" | head -1)" || fail "cluster: $S"
+echo "$S" | has "voters: \[1, 2, 3\]" && ok "seeded cluster: $(echo "$S" | head -1)" || fail "cluster: $S"
 
 # 4. Checks.
 for m in m1 m2 m3; do
@@ -141,12 +143,12 @@ ok "all 3 members hold the same $(echo "$BEFORE" | wc -l) users as the restored 
 N1=$(events m1)
 [ "$N1" -lt "$N0" ] && ok "history up to T only: $N0 events on the old server, $N1 in the new cluster" || fail "events: before $N0, after $N1"
 for m in m1 m2 m3; do
-  t "ldapwhoami -x -H ldap://$m:3389 -D 'uid=u3,ou=people,$SUFFIX' -w Pass-u3-123" | grep -q "uid=u3" \
+  t "ldapwhoami -x -H ldap://$m:3389 -D 'uid=u3,ou=people,$SUFFIX' -w Pass-u3-123" | has "uid=u3" \
     || fail "login u3 on $m"
 done
 ok "u3 logs in with its old password on every member"
 L=$(echo "$S" | sed -n 's/.*leader \([0-9]\).*/\1/p')
-scim "-d '$(user u7 New)' http://m$L:8080/scim/v2/Users" | grep -q '"userName":"u7"' || fail "write to the seeded cluster"
+scim "-d '$(user u7 New)' http://m$L:8080/scim/v2/Users" | has '"userName":"u7"' || fail "write to the seeded cluster"
 for i in $(seq 1 20); do [ "$(users m2 | grep -c '^u7=')" = 1 ] && [ "$(users m3 | grep -c '^u7=')" = 1 ] && break; sleep 1; done
 [ "$(users m2 | grep -c '^u7=')" = 1 ] && [ "$(users m3 | grep -c '^u7=')" = 1 ] \
   && ok "new writes replicate in the seeded cluster" || fail "u7 not replicated"

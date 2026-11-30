@@ -26,6 +26,8 @@ cleanup() {
 trap cleanup EXIT
 fail() { echo "FAIL: $*"; exit 1; }
 ok() { echo "PASS: $*"; }
+# grep -q exits on the first match; under pipefail the writer's SIGPIPE then fails the pipeline.
+has() { grep "$@" >/dev/null; }
 k() { kubectl -n "$NS" "$@"; }
 cli() { k exec "talaan2-$1" -- talaan --config /etc/talaan/talaan.toml "${@:2}" 2>&1; }
 base=(--set suffix="${SUFFIX//,/\\,}" --set persistence.storageClass="$STORAGE_CLASS")
@@ -90,17 +92,17 @@ k delete pod seed-copy >/dev/null
 helm install talaan2 "$CHART" ${CHART_VERSION:+--version "$CHART_VERSION"} -n "$NS" "${base[@]}" \
   --set cluster.enabled=true --set replicaCount=3 --set cluster.insecureRaft=true --set cluster.raftPort=7946 \
   --set cluster.seedFrom=/var/lib/talaan/seed/talaan.redb >/dev/null || fail "helm install the seeded cluster"
-for i in $(seq 1 90); do k logs talaan2-0 2>/dev/null | grep -qi "seeded the cluster" && break; sleep 2; done
-k logs talaan2-0 2>/dev/null | grep -qi "seeded the cluster" \
-  && ok "member 1 seeded: $(k logs talaan2-0 | grep -i 'seeded the cluster' | grep -o '"replayed":[0-9]*' | head -1)" \
-  || fail "member 1 did not seed: $(k logs talaan2-0 2>&1 | grep -iE 'error|seed' | tail -2 | cut -c1-200)"
+for i in $(seq 1 90); do LOG=$(k logs talaan2-0 2>/dev/null); grep -qi "seeded the cluster" <<<"$LOG" && break; sleep 2; done
+grep -qi "seeded the cluster" <<<"$LOG" \
+  && ok "member 1 seeded: $(grep -i 'seeded the cluster' <<<"$LOG" | grep -o '"replayed":[0-9]*' | head -1)" \
+  || fail "member 1 did not seed: $(grep -iE 'error|seed' <<<"$LOG" | tail -2 | cut -c1-200)"
 for p in 1 2; do
   id=$((p + 1)); h="talaan2-$p.talaan2-headless.$NS.svc"
   out=$(cli 0 cluster add "$id" --raft-url "http://$h:7946" --ldap-url "ldap://$h:3389" --api-url "http://$h:8080")
-  echo "$out" | grep -qiE "error|refused" && fail "cluster add $id: $out"
+  echo "$out" | has -iE "error|refused" && fail "cluster add $id: $out"
 done
-for i in $(seq 1 60); do cli 0 cluster status | grep -q "voters: \[1, 2, 3\]" && break; sleep 3; done
-cli 0 cluster status | grep -q "voters: \[1, 2, 3\]" && ok "3 voters: $(cli 0 cluster status | head -1)" \
+for i in $(seq 1 60); do cli 0 cluster status | has "voters: \[1, 2, 3\]" && break; sleep 3; done
+cli 0 cluster status | has "voters: \[1, 2, 3\]" && ok "3 voters: $(cli 0 cluster status | head -1)" \
   || fail "members: $(cli 0 cluster status | head -3)"
 
 # 4. Checks.
@@ -110,14 +112,21 @@ for p in 0 1 2; do
 done
 ok "the 5 users are on all 3 members"
 k exec tester -- ldapwhoami -x -H ldap://talaan2-2.talaan2-headless:3389 -D "uid=u3,ou=people,$SUFFIX" -w Pass-u3-123 \
-  | grep -q "uid=u3" && ok "u3 logs in on member 3 with its old password" || fail "login u3"
+  | has "uid=u3" && ok "u3 logs in on member 3 with its old password" || fail "login u3"
 scim "-d '{\"userName\":\"u6\",\"name\":{\"givenName\":\"U\",\"familyName\":\"u6\"}}' http://talaan2-1.talaan2-headless:8080/scim/v2/Users" \
-  | grep -q '"userName":"u6"' || fail "write through member 2"
+  | has '"userName":"u6"' || fail "write through member 2"
 for i in $(seq 1 20); do [ "$(users talaan2-2.talaan2-headless | grep -c '^u6$')" = 1 ] && break; sleep 1; done
 [ "$(users talaan2-2.talaan2-headless | grep -c '^u6$')" = 1 ] && ok "a write through a follower lands and replicates" || fail "u6"
+UID0=$(k get pod talaan2-0 -o jsonpath='{.metadata.uid}')
 k delete pod talaan2-0 >/dev/null
-k rollout status statefulset/talaan2 --timeout=300s >/dev/null || fail "member 1 after a restart"
-k logs talaan2-0 2>/dev/null | grep -qi "TALAAN_SEED_FROM ignored" \
-  && ok "after a restart, member 1 ignores TALAAN_SEED_FROM (Raft state exists)" || fail "restart: $(k logs talaan2-0 | grep -i seed | tail -1)"
+# rollout status can return before the pod is replaced: wait for the new pod itself.
+for i in $(seq 1 60); do u=$(k get pod talaan2-0 -o jsonpath='{.metadata.uid}' 2>/dev/null); [ -n "$u" ] && [ "$u" != "$UID0" ] && break; sleep 2; done
+k wait --for=condition=Ready pod/talaan2-0 --timeout=300s >/dev/null || fail "member 1 after a restart"
+# Logged once Raft has started: poll. No `k logs | grep -q` under pipefail: grep -q exits on the
+# first match and kubectl's SIGPIPE then fails the pipeline.
+for i in $(seq 1 60); do LOG=$(k logs talaan2-0 2>/dev/null); grep -qi "TALAAN_SEED_FROM ignored" <<<"$LOG" && break; sleep 2; done
+grep -qi "seeded the cluster" <<<"$LOG" && fail "restart: member 1 seeded again"
+grep -qi "TALAAN_SEED_FROM ignored" <<<"$LOG" \
+  && ok "after a restart, member 1 ignores TALAAN_SEED_FROM (Raft state exists)" || fail "restart: $(grep -i seed <<<"$LOG" | tail -1)"
 [ "$(users talaan2-0.talaan2-headless | grep -c '^u')" = 6 ] && ok "no data lost or duplicated by the restart" || fail "after restart"
 echo "ALL PASSED"
