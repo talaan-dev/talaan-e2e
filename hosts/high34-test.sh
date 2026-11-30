@@ -4,6 +4,9 @@
 # point, for an ordinary user and for the admin; compare must refuse userPassword with any option,
 # and storing an option on it must be refused. Release gate for talaan 0.5.2 (Kyle).
 #   H34_VERBOSE=1 prints every result.
+#   ACCOUNT_STATE=1 (default; image >= 0.5.2): also [access] admin_only_account_state. A non-admin
+#          whose rule writes pwdAccountLockedTime disables an account over SCIM (active=false) with
+#          the switch off (0.5.1's behaviour), gets 403 with it on; the API token may either way.
 #   IMAGE: the image to test (default ghcr.io/talaan-dev/talaan:$TAG, TAG default 0.5.2); pin a
 #          digest for a release candidate (IMAGE=ghcr.io/talaan-dev/talaan@sha256:...).
 # One podman pod: Talaan (api, web, mcp on) and a tools container (ldap-utils, curl, jq) on its
@@ -13,6 +16,7 @@
 # its filter allowlist (unit tested in talaan-scim).
 set -uo pipefail
 TAG=${TAG:-0.5.2}
+ACCOUNT_STATE=${ACCOUNT_STATE:-1}
 IMAGE=${IMAGE:-ghcr.io/talaan-dev/talaan:$TAG}
 TOOLS=docker.io/library/alpine:3.20
 POD=talaan-h34-$$
@@ -29,13 +33,14 @@ check() { # name expected actual
 }
 t() { podman exec -i "$POD-tools" "$@"; }
 
-mkdir -p "$WORK/etc"
+mkdir -p "$WORK/etc" "$WORK/data" && chmod 777 "$WORK/data"
 # Random secrets per run, kept in files (mode 644 so the image's user can read them).
 head -c 18 /dev/urandom | base64 | tr -d '/+=' > "$WORK/etc/admin-password"
 head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$WORK/etc/api-token"
 printf '%s' eve-pw-$$-1 > "$WORK/eve-pw"
 cat > "$WORK/etc/talaan.toml" <<EOF
 suffix = "$SUFFIX"
+data_dir = "/var/lib/talaan"
 admin_password_file = "/etc/talaan/admin-password"
 api_token_file = "/etc/talaan/api-token"
 [ldap]
@@ -44,8 +49,15 @@ listen = "0.0.0.0:3389"
 listen = "0.0.0.0:8080"
 [modules]
 api = true
+scim = true
 web = true
 mcp = true
+# A helpdesk-style rule: eve may write the disable attribute of people (the ACCOUNT_STATE case).
+[[acl]]
+subtree = "ou=people,$SUFFIX"
+who = "dn:uid=eve,ou=people,$SUFFIX"
+allow = ["write"]
+attributes = ["pwdAccountLockedTime"]
 EOF
 chmod 644 "$WORK"/etc/*
 ADMIN_PW=$(cat "$WORK/etc/admin-password")
@@ -53,7 +65,7 @@ TOKEN=$(cat "$WORK/etc/api-token")
 EVE_PW=$(cat "$WORK/eve-pw")
 
 podman pod create --name "$POD" >/dev/null || fail "pod"
-podman run -d --pod "$POD" --name "$POD-talaan" -v "$WORK/etc:/etc/talaan:ro,Z" "$IMAGE" \
+podman run -d --pod "$POD" --name "$POD-talaan" -v "$WORK/etc:/etc/talaan:ro,Z" -v "$WORK/data:/var/lib/talaan:Z" "$IMAGE" \
   --config /etc/talaan/talaan.toml >/dev/null || fail "start $IMAGE"
 podman run -d --pod "$POD" --name "$POD-tools" -v "$WORK:/work:Z" "$TOOLS" \
   sh -c "apk add -q --no-cache bash openldap-clients curl jq >/dev/null && sleep 3600" >/dev/null || fail "tools"
@@ -199,6 +211,30 @@ for auth in "Bearer $TOKEN" "$EVE_BASIC"; do
   done
   check "mcp $name (uid=alice) still found" 1 "$(mcp_count "$auth" '(uid=alice)')"
 done
+
+# ---- [access] admin_only_account_state (image >= 0.5.2) ----
+if [ "$ACCOUNT_STATE" = 1 ]; then
+  ID=$(t curl -s -H "Authorization: Bearer $TOKEN" -G --data-urlencode 'filter=userName eq "alice"' \
+    localhost:8080/scim/v2/Users | jq -r '.Resources[0].id // empty')
+  [ -n "$ID" ] || fail "SCIM id of alice"
+  active() { # auth true|false -> 2xx or the status
+    local c
+    c=$(t curl -s -o /dev/null -w '%{http_code}' -X PATCH -H "Authorization: $1" \
+      -H 'Content-Type: application/scim+json' \
+      -d "{\"schemas\":[\"urn:ietf:params:scim:api:messages:2.0:PatchOp\"],\"Operations\":[{\"op\":\"replace\",\"path\":\"active\",\"value\":$2}]}" \
+      "localhost:8080/scim/v2/Users/$ID")
+    [[ "$c" =~ ^20[04]$ ]] && echo 2xx || echo "$c"
+  }
+  check "account state off (default): eve's rule disables alice over SCIM" 2xx "$(active "$EVE_BASIC" false)"
+  check "account state off: the token re-enables alice" 2xx "$(active "Bearer $TOKEN" true)"
+  printf '[access]\nadmin_only_account_state = true\n' >> "$WORK/etc/talaan.toml"
+  podman restart "$POD-talaan" >/dev/null || fail "restart with admin_only_account_state"
+  for _ in $(seq 1 60); do t sh -c 'curl -sf localhost:8080/readyz' >/dev/null 2>&1 && break; sleep 1; done
+  t sh -c 'curl -sf localhost:8080/readyz' >/dev/null 2>&1 || fail "not ready with admin_only_account_state = true"
+  check "account state on: eve's rule no longer disables (403)" 403 "$(active "$EVE_BASIC" false)"
+  check "account state on: the token still disables" 2xx "$(active "Bearer $TOKEN" false)"
+  check "account state on: the token re-enables" 2xx "$(active "Bearer $TOKEN" true)"
+fi
 
 echo "== $pass passed, $failed failed ($IMAGE)"
 [ "$failed" = 0 ] && echo "ALL PASSED"
