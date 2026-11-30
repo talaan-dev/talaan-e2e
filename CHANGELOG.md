@@ -27,6 +27,13 @@ All notable changes to this project are documented here. The format follows
 - `cluster/selftest-has.sh`: shows that the `has` helper catches a log line under `pipefail` where
   `| grep -q` misses it (no Kubernetes needed).
 
+### Changed
+- `cluster/raft-test.sh`: `RAFT_PORT` (default 7946): the cluster runs Raft on its own port (`insecureRaft`, a
+  throwaway test), as chart 0.6.1 requires; member 7 is added on that port. `RAFT_PORT=` keeps the 0.4 layout for
+  charts up to 0.6.0. The `PARTITION=1` egress policy still cuts the founder off: the chart's default
+  NetworkPolicy (0.6.1) restricts ingress only.
+- Cargo.toml version 0.3.0, matching the last tag (Carmen).
+
 ### Fixed
 - `cluster/authentik-test.sh`: the source debug check is informational (it ended the setup half with a failed
   test); `KEEP=1` keeps the namespace for inspection.

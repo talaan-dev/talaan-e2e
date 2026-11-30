@@ -9,7 +9,10 @@
 # FORWARD_WRITES=true|false (chart >= 0.6.0): sets cluster.forwardWrites; the follower-write checks
 # follow the rendered config (on: 201/added, once everywhere; off: 503/referral, nothing written).
 # PARTITION=1 (image >= 0.4.3): also cut the wiped founder off from its peers first.
+# RAFT_PORT (default 7946; image >= 0.5.0, needed from chart 0.6.1): Raft on its own port, plain
+# (insecureRaft: a throwaway test). Empty: the 0.4 layout on the HTTP port (charts up to 0.6.0).
 set -uo pipefail
+RAFT_PORT=${RAFT_PORT-7946}
 NS=${NS:-talaan-raft-test}
 STORAGE_CLASS=${STORAGE_CLASS:-ceph-rbd-infra-k8s}
 # PARTITION=1 lets the cut-off pod reach DNS only: the node-local DNS cache (NodeLocal DNSCache's
@@ -43,7 +46,8 @@ k create secret generic talaan --from-literal=admin-password="$ADMIN_PW" \
 helm install talaan "$CHART" ${CHART_VERSION:+--version "$CHART_VERSION"} -n "$NS" \
   --set suffix="${SUFFIX//,/\\,}" --set persistence.storageClass="$STORAGE_CLASS" \
   --set cluster.enabled=true --set replicaCount=3 ${IMAGE_TAG:+--set image.tag="$IMAGE_TAG"} \
-  ${FORWARD_WRITES:+--set cluster.forwardWrites="$FORWARD_WRITES"} >/dev/null || fail "helm install"
+  ${FORWARD_WRITES:+--set cluster.forwardWrites="$FORWARD_WRITES"} \
+  ${RAFT_PORT:+--set cluster.raftPort="$RAFT_PORT" --set cluster.insecureRaft=true} >/dev/null || fail "helm install"
 k rollout status statefulset/talaan --timeout=300s >/dev/null || fail "members did not become ready"
 ok "3 members ready: $(k get pod talaan-0 -o jsonpath='{.spec.containers[0].image}'), podManagementPolicy=$(k get sts talaan -o jsonpath='{.spec.podManagementPolicy}')"
 k get pdb talaan -o jsonpath='{.spec.maxUnavailable}' 2>/dev/null | has -x 1 && ok "PodDisruptionBudget maxUnavailable=1" || fail "PDB"
@@ -235,7 +239,7 @@ helm upgrade talaan "$CHART" ${CHART_VERSION:+--version "$CHART_VERSION"} -n "$N
 sleep 5; k delete pod talaan-0 --grace-period=0 --force >/dev/null 2>&1
 for i in $(seq 1 60); do k logs talaan-0 2>/dev/null | has -iE "waiting|join|cluster add" && break; sleep 3; done
 echo "  talaan-0 now: $(k logs talaan-0 2>/dev/null | grep -iE 'cluster|join|wait' | tail -1 | cut -c1-200)"
-CLI 1 cluster add 7 --raft-url http://talaan-0.talaan-headless:8080 \
+CLI 1 cluster add 7 --raft-url "http://talaan-0.talaan-headless:${RAFT_PORT:-8080}" \
   --ldap-url ldap://talaan-0.talaan-headless:3389 --api-url http://talaan-0.talaan-headless:8080 | tail -1
 for i in $(seq 1 60); do status 1 | has "voters: \[2, 3, 7\]" && break; sleep 3; done
 status 1 | has "voters: \[2, 3, 7\]" && ok "talaan-0 is back as member 7: $(status 1 | head -1)" || fail "add 7: $(status 1 | head -3)"
