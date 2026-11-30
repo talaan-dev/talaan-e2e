@@ -126,7 +126,8 @@ helm upgrade talaan "$NEW_CHART" ${NEW_VERSION:+--version "$NEW_VERSION"} -n "$N
   --set cluster.moveRaftPort=false >/dev/null || fail "helm upgrade (moveRaftPort=false)"
 k rollout status statefulset/talaan --timeout=420s >/dev/null || fail "members after closing the old port"
 for i in $(seq 1 40); do status 0 | has -E "leader [0-9]" && status 0 | has "voters: \[1, 2, 3\]" && break; sleep 3; done
-ok "Raft on $RAFT_PORT only: $(status 0 | head -1)"
+status 0 | has -E "leader [0-9]" && status 0 | has "voters: \[1, 2, 3\]" \
+  && ok "Raft on $RAFT_PORT only: $(status 0 | head -1)" || fail "no leader of 3 voters on $RAFT_PORT: $(status 0 | head -3)"
 
 # 5. Checks.
 R=$(k exec tester -- curl -s -o /dev/null -w '%{http_code}' --cacert /ca/ca.crt \
