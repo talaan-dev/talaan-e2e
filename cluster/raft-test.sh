@@ -57,7 +57,9 @@ for i in $(seq 1 30); do status 0 | has "leader [123]" && break; sleep 2; done
 S0=$(status 0); echo "$S0" | sed 's/^/  /'
 echo "$S0" | has "voters: \[1, 2, 3\]" && ok "cluster status (talaan-0): three voters" || fail "status: $S0"
 L0=$(echo "$S0" | sed -n 's/.*leader \([0-9]\).*/\1/p')
+# A member that joined last may still be a learner for a moment: wait for it to agree.
 for p in 1 2; do
+  for _ in $(seq 1 30); do [ "$(status $p | sed -n 's/.*leader \([0-9]\).*/\1/p')" = "$L0" ] && break; sleep 2; done
   [ "$(status $p | sed -n 's/.*leader \([0-9]\).*/\1/p')" = "$L0" ] || fail "talaan-$p sees another leader: $(status $p | head -1)"
 done
 ok "every member agrees: leader is member $L0 (pod talaan-$((L0 - 1)))"

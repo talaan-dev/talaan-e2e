@@ -5,7 +5,8 @@
 # this test.
 #   MANIFEST: a URL or a file (default: the published book's commands.json)
 #   IMAGE:    the Talaan image (default ghcr.io/talaan-dev/talaan:$TAG, TAG default latest release)
-# Each run is a podman pod: Talaan, and a tools container (ldap-utils, curl, jq) sharing its
+# Each run is a podman pod: Talaan, and a tools container (ldap-utils, curl, jq, the image's own
+# `talaan` CLI) sharing its
 # network, so the docs' `localhost:3389` / `localhost:8080` work unchanged and nothing is
 # published on the host. Blocks run in manifest order against one server; `fresh` starts a new
 # one. needs=skip:*, k8s and cluster are reported, not run (yet).
@@ -19,7 +20,8 @@ set -uo pipefail
 MANIFEST=${MANIFEST:-https://talaan-dev.github.io/docs/commands.json}
 TAG=${TAG:-0.5.1}
 IMAGE=${IMAGE:-ghcr.io/talaan-dev/talaan:$TAG}
-TOOLS=docker.io/library/alpine:3.20
+# Debian (glibc): the image's own `talaan` binary is copied in for the blocks that run the CLI.
+TOOLS=docker.io/library/debian:trixie-slim
 POD=talaan-docs-$$
 WORK=$(mktemp -d /tmp/talaan-docs.XXXXXX)
 cleanup() { podman pod rm -f "$POD" >/dev/null 2>&1; rm -rf "$WORK"; }
@@ -56,16 +58,21 @@ PY
 read -r COMMIT GENERATED COUNT PARTIAL < "$WORK/meta"
 echo "docs ${COMMIT:0:12} (generated $GENERATED), $COUNT blocks${PARTIAL:+, partial: $PARTIAL}; image $IMAGE"
 ADMIN_PW=$(cat "$WORK/admin_pw")
+TOKEN=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
+mkdir -p "$WORK/bin" "$WORK/cwd"
 
 start() {
   podman pod rm -f "$POD" >/dev/null 2>&1
-  podman pod create --name "$POD" >/dev/null || fail "pod"
-  podman run -d --pod "$POD" --name "$POD-talaan" -e TALAAN_ADMIN_PASSWORD="$ADMIN_PW" "$IMAGE" >/dev/null \
-    || fail "start $IMAGE"
+  # The docs say http://talaan:8080 where they mean "your server": inside the pod, that's localhost.
+  podman pod create --name "$POD" --add-host talaan:127.0.0.1 >/dev/null || fail "pod"
+  podman run -d --pod "$POD" --name "$POD-talaan" -e TALAAN_ADMIN_PASSWORD="$ADMIN_PW" \
+    -e TALAAN_API_TOKEN="$TOKEN" "$IMAGE" >/dev/null || fail "start $IMAGE"
+  [ -x "$WORK/bin/talaan" ] || podman cp "$POD-talaan:/usr/local/bin/talaan" "$WORK/bin/talaan" || fail "copy the talaan CLI"
   podman run -d --pod "$POD" --name "$POD-tools" -v "$WORK:/work:Z" "$TOOLS" \
-    sh -c "apk add -q --no-cache bash openldap-clients curl jq >/dev/null && sleep 3600" >/dev/null || fail "tools"
-  for _ in $(seq 1 60); do
-    podman exec "$POD-tools" sh -c 'command -v ldapsearch && curl -sf localhost:8080/readyz' >/dev/null 2>&1 && return 0
+    sh -c "apt-get update -qq >/dev/null && apt-get install -y -qq ldap-utils curl jq ca-certificates >/dev/null && touch /tmp/tools-ready && sleep 3600" \
+    >/dev/null || fail "tools"
+  for _ in $(seq 1 120); do
+    podman exec "$POD-tools" sh -c 'test -f /tmp/tools-ready && curl -sf localhost:8080/readyz' >/dev/null 2>&1 && return 0
     sleep 1
   done
   fail "server or tools not ready: $(podman logs "$POD-talaan" 2>&1 | tail -3)"
@@ -91,7 +98,11 @@ while IFS=$'\t' read -r dir id where needs expect fresh; do
     python3 -c 'import sys; p,a,b=sys.argv[1:]; s=open(p).read(); open(p,"w").write(s.replace(a,b))' "$WORK/$dir/run.sh" "$lit" "$now"
   fi
   chmod 600 "$WORK/$dir/pw"
-  out=$(podman exec -w /tmp -e PW="$ADMIN_PW" "$POD-tools" timeout 60 bash -e /work/$dir/run.sh 2>&1)
+  # One working directory for all blocks (a restore reads the backup an earlier block wrote); the
+  # docs' variables: $PW / $ADMIN_PW the admin password, $TOKEN the API token.
+  out=$(podman exec -w /work/cwd -e PW="$ADMIN_PW" -e ADMIN_PW="$ADMIN_PW" -e TOKEN="$TOKEN" \
+    -e PATH="/work/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
+    "$POD-tools" timeout 60 bash -e /work/$dir/run.sh 2>&1)
   rc=$?
   case "$expect" in
     exit0) ok=$([ "$rc" = 0 ] && echo 1 || echo 0) ;;

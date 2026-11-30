@@ -1,0 +1,108 @@
+#!/usr/bin/env bash
+# Throwaway integration test: a member added late to a 3-member cluster that already holds data
+# (ENTRIES users, default 6000, enough that Raft has taken a snapshot), the way the replication
+# guide adds one: `helm upgrade --set replicaCount=4`, then `talaan cluster add 4`. The new member
+# must catch up (by snapshot when the log was compacted), hold every entry, become a voter and
+# receive writes made after it joined.
+# Everything lives in namespace $NS and is deleted at the end, pass or fail.
+# CHART / CHART_VERSION / IMAGE_TAG as in raft-test.sh. RAFT_PORT (default 7946, chart >= 0.6.1):
+# Raft on its own port, plain (insecureRaft: a throwaway test).
+set -uo pipefail
+RAFT_PORT=${RAFT_PORT-7946}
+NS=${NS:-talaan-latejoin-test}
+STORAGE_CLASS=${STORAGE_CLASS:-ceph-rbd-infra-k8s}
+CHART=${CHART:-oci://ghcr.io/talaan-dev/charts/talaan}
+ENTRIES=${ENTRIES:-6000}
+SUFFIX="dc=example,dc=org"
+ADMIN_PW="late-join-admin-$(date +%s)"
+TOKEN="$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+CSECRET="$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+cleanup() {
+  echo "--- member logs (cluster related):"
+  for p in 0 1 2 3; do kubectl -n "$NS" logs "talaan-$p" 2>/dev/null | grep -iE "snapshot|join|added|learner|leader" | tail -3 | cut -c1-260; done
+  kubectl delete namespace "$NS" --wait=false >/dev/null 2>&1
+  echo "cleanup: namespace $NS deleted"
+}
+trap cleanup EXIT
+fail() { echo "FAIL: $*"; exit 1; }
+ok() { echo "PASS: $*"; }
+has() { grep "$@" >/dev/null; }
+k() { kubectl -n "$NS" "$@"; }
+status() { k exec "talaan-$1" -- talaan --config /etc/talaan/talaan.toml cluster status 2>&1; }
+leader() { status 0 | sed -n 's/.*leader \([0-9]\).*/\1/p' | head -1; }
+c() { k exec client -- "$@"; }
+# Entries under ou=people on member $1 (its own local view), paged so no size limit cuts it.
+people_on() {
+  c ldapsearch -x -LLL -H "ldap://talaan-$1.talaan-headless:3389" -D "cn=admin,$SUFFIX" -w "$ADMIN_PW" \
+    -E pr=1000/noprompt -b "ou=people,$SUFFIX" -s one '(objectClass=*)' dn 2>/dev/null | grep -c '^dn:'
+}
+HOST() { echo "talaan-$1.talaan-headless.$NS.svc"; }
+
+kubectl wait --for=delete "namespace/$NS" --timeout=300s >/dev/null 2>&1
+kubectl create namespace "$NS" >/dev/null
+k create secret generic talaan --from-literal=admin-password="$ADMIN_PW" \
+  --from-literal=api-token="$TOKEN" --from-literal=cluster-secret="$CSECRET" >/dev/null
+helm install talaan "$CHART" ${CHART_VERSION:+--version "$CHART_VERSION"} -n "$NS" \
+  --set suffix="${SUFFIX//,/\\,}" --set persistence.storageClass="$STORAGE_CLASS" \
+  --set cluster.enabled=true --set replicaCount=3 ${IMAGE_TAG:+--set image.tag="$IMAGE_TAG"} \
+  ${RAFT_PORT:+--set cluster.raftPort="$RAFT_PORT" --set cluster.insecureRaft=true} >/dev/null || fail "helm install"
+k rollout status statefulset/talaan --timeout=300s >/dev/null || fail "members did not become ready"
+for _ in $(seq 1 30); do [ -n "$(leader)" ] && break; sleep 2; done
+L=$(leader); [ -n "$L" ] || fail "no leader: $(status 0)"
+ok "3 members, leader is member $L ($(k get pod talaan-0 -o jsonpath='{.spec.containers[0].image}'))"
+
+k run client --image=docker.io/library/alpine:3.20 --restart=Never --command -- sleep 3600 >/dev/null
+k wait --for=condition=Ready pod/client --timeout=120s >/dev/null || fail "client pod"
+c apk add -q --no-cache openldap-clients >/dev/null 2>&1 || fail "apk in the client"
+
+# Data before the new member exists, written through the leader.
+c sh -c "i=0; while [ \$i -lt $ENTRIES ]; do i=\$((i+1)); printf 'dn: uid=u%05d,ou=people,$SUFFIX\nobjectClass: inetOrgPerson\nuid: u%05d\ncn: User %05d\nsn: %05d\nmail: u%05d@example.org\ndescription: seeded before member 4 joined, entry %05d of $ENTRIES\n\n' \$i \$i \$i \$i \$i \$i; done > /tmp/seed.ldif"
+start=$(date +%s)
+c ldapadd -x -c -H "ldap://talaan-$((L - 1)).talaan-headless:3389" -D "cn=admin,$SUFFIX" -w "$ADMIN_PW" \
+  -f /tmp/seed.ldif >/dev/null 2>&1
+N0=$(people_on $((L - 1)))
+[ "$N0" -ge "$ENTRIES" ] && ok "seeded $N0 entries in $(( $(date +%s) - start ))s" || fail "seeded only $N0 of $ENTRIES"
+for p in 0 1 2; do
+  for _ in $(seq 1 60); do [ "$(people_on $p)" = "$N0" ] && break; sleep 2; done
+  [ "$(people_on $p)" = "$N0" ] || fail "talaan-$p holds $(people_on $p) of $N0"
+done
+ok "all three members hold $N0"
+
+# The guide's steps: a fourth pod, then `cluster add 4` on the leader.
+helm upgrade talaan "$CHART" ${CHART_VERSION:+--version "$CHART_VERSION"} -n "$NS" --reuse-values \
+  --set replicaCount=4 >/dev/null || fail "helm upgrade to 4 replicas"
+for _ in $(seq 1 90); do [ "$(k get pod talaan-3 -o jsonpath='{.status.phase}' 2>/dev/null)" = Running ] && break; sleep 2; done
+[ "$(k get pod talaan-3 -o jsonpath='{.status.phase}' 2>/dev/null)" = Running ] || fail "talaan-3 not running"
+SCHEME=http # insecureRaft (a throwaway test); with raftTlsSecret it would be https
+RPORT=${RAFT_PORT:-8080}
+L=$(leader)
+start=$(date +%s)
+OUT=$(k exec "talaan-$((L - 1))" -- talaan --config /etc/talaan/talaan.toml cluster add 4 \
+  --raft-url "$SCHEME://$(HOST 3):$RPORT" --ldap-url "ldap://$(HOST 3):3389" --api-url "http://$(HOST 3):8080" 2>&1) \
+  || fail "cluster add 4: $OUT"
+ok "cluster add 4 answered in $(( $(date +%s) - start ))s: $(echo "$OUT" | tail -1 | cut -c1-160)"
+
+# Caught up: every entry on the new member, and it votes.
+for _ in $(seq 1 300); do [ "$(people_on 3)" = "$N0" ] && break; sleep 2; done
+N3=$(people_on 3)
+[ "$N3" = "$N0" ] && ok "member 4 caught up: $N3 entries, $(( $(date +%s) - start ))s after cluster add" \
+  || fail "member 4 holds $N3 of $N0 after $(( $(date +%s) - start ))s"
+for _ in $(seq 1 30); do status 3 | has "voters: \[1, 2, 3, 4\]" && break; sleep 2; done
+status 3 | has "voters: \[1, 2, 3, 4\]" && ok "member 4 is a voter: $(status 3 | grep -m1 voters)" || fail "voters: $(status 3)"
+k logs talaan-3 2>/dev/null | has -i "snapshot" && ok "member 4 was sent a snapshot (log line present)" \
+  || echo "  note: no snapshot line in talaan-3's log (caught up from the log)"
+
+# A write after the join reaches it, and the leader's view equals its own.
+L=$(leader)
+c ldapadd -x -H "ldap://talaan-$((L - 1)).talaan-headless:3389" -D "cn=admin,$SUFFIX" -w "$ADMIN_PW" >/dev/null 2>&1 <<LDIF || fail "write after join"
+dn: uid=after-join,ou=people,$SUFFIX
+objectClass: inetOrgPerson
+uid: after-join
+cn: After join
+sn: J
+LDIF
+for _ in $(seq 1 30); do [ "$(people_on 3)" = "$((N0 + 1))" ] && break; sleep 1; done
+[ "$(people_on 3)" = "$((N0 + 1))" ] && ok "a write made after the join reached member 4" || fail "member 4: $(people_on 3), want $((N0 + 1))"
+for p in 0 1 2; do [ "$(people_on $p)" = "$((N0 + 1))" ] || fail "talaan-$p: $(people_on $p)"; done
+ok "all four members hold $((N0 + 1))"
+echo "ALL PASSED"
