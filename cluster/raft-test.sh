@@ -153,12 +153,15 @@ if [ "${PARTITION:-0}" = 1 ]; then
   k delete networkpolicy partition-talaan-0 >/dev/null 2>&1
   ok "partition removed: from now on talaan-0 can ask the others"
 fi
+# The refusal itself: a member answers that it is in a cluster (not the partition's "only N of M",
+# whose text also says "a lost founder").
+REFUSED="already belongs to a cluster"
 for i in $(seq 1 60); do
-  k logs talaan-0 2>/dev/null | grep -qi "lost" && break
-  k logs talaan-0 --previous 2>/dev/null | grep -qi "lost" && break
+  k logs talaan-0 2>/dev/null | grep -q "$REFUSED" && break
+  k logs talaan-0 --previous 2>/dev/null | grep -q "$REFUSED" && break
   sleep 3
 done
-MSG=$( (k logs talaan-0 2>/dev/null; k logs talaan-0 --previous 2>/dev/null) | grep -i "lost" | tail -1 | cut -c1-240)
+MSG=$( (k logs talaan-0 2>/dev/null; k logs talaan-0 --previous 2>/dev/null) | grep "$REFUSED" | tail -1 | grep -o "$REFUSED[^\"]*" | cut -c1-160)
 [ -n "$MSG" ] && ok "wiped founder refuses to start: $MSG" || fail "talaan-0 did not refuse (phase $(k get pod talaan-0 -o jsonpath='{.status.phase}'))"
 # It must keep refusing on every restart, not only the first (a refused start must leave no Raft state).
 for i in $(seq 1 60); do [ "$(k get pod talaan-0 -o jsonpath='{.status.containerStatuses[0].restartCount}' 2>/dev/null || echo 0)" -ge 2 ] && break; sleep 5; done
