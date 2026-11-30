@@ -1,19 +1,19 @@
 #!/usr/bin/env bash
-# The documented workaround for compacting (or restoring) a cluster's data before cluster-wide
-# compaction exists: compact an OFFLINE COPY of a server's talaan.redb, then start a NEW cluster
-# seeded from it (`talaan serve --seed-from`), the other members added with `talaan cluster add`.
-# Runs on a host with podman and the released image (no Kubernetes: the chart can't seed yet).
+# Restoring (or trying to compact) a cluster's data before cluster-wide compaction exists, on a host
+# with podman and the released image (no Kubernetes; on Kubernetes, see cluster/seed-test.sh).
 # Data lives at /var/lib/talaan: the image sets TALAAN_DATA_DIR, which overrides data_dir in a file.
-#   1. A single server: 6 users with passwords, one changed after time T.
-#   2. Stop it; copy talaan.redb; `talaan compact --before T --yes` on the copy (offline).
-#   3. Member 1 `serve --seed-from` the copy; members 2 and 3 start empty (join) and are added.
-#   4. Checks: the same users on all 3 members, the change after T kept, logins with the old
-#      passwords, fewer events than before (history before T compacted), writes still work.
+#   1. A single server: 6 users with passwords, one changed and one added after time T.
+#   2. Stop it; copy talaan.redb. MODE=restore (default, the documented workaround): offline backup,
+#      then `talaan restore --until T` into a fresh store. MODE=compact: `talaan compact --before T`
+#      on the copy.
+#   3. restore: member 1 `serve --seed-from` the restored store; members 2 and 3 start empty (join)
+#      and are added; checks: the users as of T on all 3 members, fewer events than before, logins
+#      with the old passwords, new writes replicate.
+#      compact: seeding must REFUSE the compacted copy (its log has gaps).
+# Last validated on Talaan 0.5.0: restore 7/7, compact 3/3 (talaan-e2e#5).
 # Everything (containers, network, data under $WORK) is removed at the end, pass or fail.
 set -uo pipefail
-TAG=${TAG:-0.4.4}
-# MODE=restore (default): back up, restore to point-in-time T, seed a cluster from that.
-# MODE=compact: compact a copy; seeding must REFUSE it (a compacted log has gaps).
+TAG=${TAG:-0.5.0}
 MODE=${MODE:-restore}
 SEED_DIR=copy
 IMAGE=${IMAGE:-ghcr.io/talaan-dev/talaan:$TAG}
