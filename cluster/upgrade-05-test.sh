@@ -2,7 +2,7 @@
 # Throwaway integration test: a running 0.4 Raft cluster upgraded to 0.5 and moved to Raft on its
 # own TLS port, without losing data or writes.
 #   1. Chart OLD_CHART (Talaan 0.4.x): 3 members, Raft on the HTTP port, some users written.
-#   2. Upgrade to NEW_CHART with cluster.raftPort + cluster.raftTls.secret + cluster.moveRaftPort:
+#   2. Upgrade to NEW_CHART with cluster.raftPort + cluster.raftTlsSecret + cluster.moveRaftPort:
 #      Raft on 8080 (plain) and 7946 (TLS) at once.
 #   3. `talaan cluster move` every member to https://<pod>.<release>-headless.<ns>.svc:7946.
 #   4. moveRaftPort=false: Raft on 7946 only (one election).
@@ -96,7 +96,7 @@ ok "10 users written on 0.4 (through the leader, talaan-$L)"
 
 # 2. Upgrade: Raft on both ports, the new one with TLS.
 helm upgrade talaan "$NEW_CHART" ${NEW_VERSION:+--version "$NEW_VERSION"} -n "$NS" "${common[@]}" \
-  --set cluster.raftPort="$RAFT_PORT" --set cluster.raftTls.secret=talaan-raft-tls \
+  --set cluster.raftPort="$RAFT_PORT" --set cluster.raftTlsSecret=talaan-raft-tls \
   --set cluster.moveRaftPort=true >/dev/null || fail "helm upgrade to $NEW_CHART (moving)"
 k rollout status statefulset/talaan --timeout=420s >/dev/null || fail "0.5 members did not become ready"
 for i in $(seq 1 30); do status 0 | grep -q "voters: \[1, 2, 3\]" && break; sleep 2; done
@@ -113,7 +113,7 @@ S=$(status 0)
 
 # 4. Close the old port.
 helm upgrade talaan "$NEW_CHART" ${NEW_VERSION:+--version "$NEW_VERSION"} -n "$NS" "${common[@]}" \
-  --set cluster.raftPort="$RAFT_PORT" --set cluster.raftTls.secret=talaan-raft-tls \
+  --set cluster.raftPort="$RAFT_PORT" --set cluster.raftTlsSecret=talaan-raft-tls \
   --set cluster.moveRaftPort=false >/dev/null || fail "helm upgrade (moveRaftPort=false)"
 k rollout status statefulset/talaan --timeout=420s >/dev/null || fail "members after closing the old port"
 for i in $(seq 1 40); do status 0 | grep -qE "leader [0-9]" && status 0 | grep -q "voters: \[1, 2, 3\]" && break; sleep 3; done
