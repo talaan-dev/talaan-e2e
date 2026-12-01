@@ -89,6 +89,8 @@ for _ in $(seq 1 180); do
 done
 [ "$all" = 1 ] || fail "pods after the upgrade: $(k get pods -o wide --no-headers | awk '{print $1,$2,$3}' | tr '\n' ' ')"
 ok "after the upgrade talaan-0..2 restarted on the new config and are Ready, talaan-3/-4 Running ($(( $(date +%s) - start ))s)"
+# The docs' wait step: the rollout covers the restarts and the new pods.
+k rollout status statefulset/talaan --timeout=600s >/dev/null && ok "kubectl rollout status returns (the docs' wait step)" || fail "rollout status"
 for _ in $(seq 1 30); do [ -n "$(leader)" ] && break; sleep 2; done
 [ -n "$(leader)" ] || fail "no leader after the restarts"
 SCHEME=http # insecureRaft (a throwaway test); with raftTlsSecret it would be https
@@ -130,4 +132,22 @@ for p in 0 1 2 3 4; do
   [ "$(people_on $p)" = "$((N0 + 1))" ] || fail "talaan-$p: $(people_on $p), want $((N0 + 1))"
 done
 ok "a write made after the joins reached all five members ($((N0 + 1)) entries each)"
+
+# Back down to 3, as the guide says: remove the members first, then the pods.
+for id in 5 4; do
+  L=$(leader)
+  OUT=$(k exec "talaan-$((L - 1))" -- talaan --config /etc/talaan/talaan.toml cluster remove "$id" 2>&1) || fail "cluster remove $id: $OUT"
+done
+for _ in $(seq 1 30); do status 0 | has "voters: \[1, 2, 3\]" && break; sleep 2; done
+status 0 | has "voters: \[1, 2, 3\]" && ok "members 5 and 4 removed: $(status 0 | grep -m1 voters)" || fail "after remove: $(status 0)"
+UIDS0=$(k get pod talaan-0 talaan-1 talaan-2 -o jsonpath='{.items[*].metadata.uid}')
+helm upgrade talaan "$CHART" ${CHART_VERSION:+--version "$CHART_VERSION"} -n "$NS" --reuse-values \
+  --set replicaCount=3 >/dev/null || fail "helm upgrade to 3 replicas"
+k rollout status statefulset/talaan --timeout=600s >/dev/null || fail "rollout status after scaling down"
+[ "$(k get pod talaan-0 talaan-1 talaan-2 -o jsonpath='{.items[*].metadata.uid}')" = "$UIDS0" ] \
+  && echo "  scaling down kept talaan-0..2 running (no restart)" \
+  || echo "  scaling down restarted talaan-0..2 (the member list is in checksum/config)"
+for _ in $(seq 1 30); do [ -n "$(leader)" ] && break; sleep 2; done
+for p in 0 1 2; do [ "$(people_on $p)" = "$((N0 + 1))" ] || fail "after scaling down, talaan-$p: $(people_on $p)"; done
+ok "back to three members, voters [1, 2, 3], all holding $((N0 + 1))"
 echo "ALL PASSED"
