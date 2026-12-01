@@ -163,7 +163,10 @@ sed -i "s|^ldap_default_bind_dn = .*|ldap_default_bind_dn = $BINDDN|; s|^ldap_de
 grep -q '^enumerate' /etc/sssd/sssd.conf || sed -i 's/^\[domain\/talaan\]$/[domain\/talaan]\nenumerate = true\nldap_page_size = 500/' /etc/sssd/sssd.conf
 cat > /usr/local/bin/sssd-fresh <<'SH'
 #!/bin/sh
-pkill sssd; sleep 1; rm -f /var/lib/sss/db/* /var/lib/sss/mc/*; sssd -D
+# No procps in the image: stop sssd by its pid file (and wait until it's gone) before the restart.
+[ -f /var/run/sssd.pid ] && kill "$(cat /var/run/sssd.pid)" 2>/dev/null
+for _ in 1 2 3 4 5 6 7 8 9 10; do [ -f /var/run/sssd.pid ] || break; sleep 1; done
+rm -f /var/run/sssd.pid /var/lib/sss/db/* /var/lib/sss/mc/*; sssd -D
 SH
 chmod +x /usr/local/bin/sssd-fresh
 # How many bulk users SSSD lists, once its enumeration has settled.
