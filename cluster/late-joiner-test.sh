@@ -74,10 +74,23 @@ ok "all three members hold $N0"
 # Two more pods (the chart refuses an even member count), then `cluster add` for each, in turn.
 helm upgrade talaan "$CHART" ${CHART_VERSION:+--version "$CHART_VERSION"} -n "$NS" --reuse-values \
   --set replicaCount=5 >/dev/null || fail "helm upgrade to 5 replicas"
-for p in 3 4; do
-  for _ in $(seq 1 90); do [ "$(k get pod talaan-$p -o jsonpath='{.status.phase}' 2>/dev/null)" = Running ] && break; sleep 2; done
-  [ "$(k get pod talaan-$p -o jsonpath='{.status.phase}' 2>/dev/null)" = Running ] || fail "talaan-$p not running"
+# The new member list changes the config, so talaan-0..2 restart (one at a time) as well: wait
+# until every pod runs the new revision, the old members are Ready and the new ones Running.
+REV=$(k get sts talaan -o jsonpath='{.status.updateRevision}')
+on_rev() { [ "$(k get pod "talaan-$1" -o jsonpath='{.metadata.labels.controller-revision-hash}' 2>/dev/null)" = "$REV" ]; }
+ready() { [ "$(k get pod "talaan-$1" -o jsonpath='{.status.containerStatuses[0].ready}' 2>/dev/null)" = true ]; }
+running() { [ "$(k get pod "talaan-$1" -o jsonpath='{.status.phase}' 2>/dev/null)" = Running ]; }
+start=$(date +%s)
+for _ in $(seq 1 180); do
+  all=1
+  for p in 0 1 2; do on_rev $p && ready $p || all=0; done
+  for p in 3 4; do on_rev $p && running $p || all=0; done
+  [ "$all" = 1 ] && break; sleep 2
 done
+[ "$all" = 1 ] || fail "pods after the upgrade: $(k get pods -o wide --no-headers | awk '{print $1,$2,$3}' | tr '\n' ' ')"
+ok "after the upgrade talaan-0..2 restarted on the new config and are Ready, talaan-3/-4 Running ($(( $(date +%s) - start ))s)"
+for _ in $(seq 1 30); do [ -n "$(leader)" ] && break; sleep 2; done
+[ -n "$(leader)" ] || fail "no leader after the restarts"
 SCHEME=http # insecureRaft (a throwaway test); with raftTlsSecret it would be https
 RPORT=${RAFT_PORT:-8080}
 VOTERS="1, 2, 3"
