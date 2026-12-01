@@ -81,6 +81,10 @@ done
 SCHEME=http # insecureRaft (a throwaway test); with raftTlsSecret it would be https
 RPORT=${RAFT_PORT:-8080}
 VOTERS="1, 2, 3"
+sleep 20 # long enough for a readiness probe to have run
+for p in 3 4; do
+  echo "  talaan-$p before its add: phase $(k get pod talaan-$p -o jsonpath='{.status.phase}'), ready $(k get pod talaan-$p -o jsonpath='{.status.containerStatuses[0].ready}')"
+done
 for p in 3 4; do
   id=$((p + 1)); VOTERS="$VOTERS, $id"
   L=$(leader); start=$(date +%s)
