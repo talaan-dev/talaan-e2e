@@ -149,6 +149,17 @@ echo "ALL PASSED (part 1)"
 INNER
 # The write loop prints KILL_NOW to stderr after 20 writes; then the leader pod is force-deleted.
 LPOD="talaan-$((L0 - 1))"
+# From chart 0.6.1 a NetworkPolicy closes the Raft port to anything outside the release; this test's
+# client reads /raft/status there, so it gets its own allowance (policies add up; the chart's stays).
+k apply -f - >/dev/null <<'NP' || fail "test NetworkPolicy"
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: raft-test-client }
+spec:
+  podSelector: { matchLabels: { app.kubernetes.io/name: talaan } }
+  policyTypes: [Ingress]
+  ingress: [{ from: [{ podSelector: { matchLabels: { run: tester } } }] }]
+NP
 k run tester --image=alpine:3.20 --restart=Never -i --rm --quiet \
   --env="TOKEN=$TOKEN" --env="CSECRET=$CSECRET" --env="ADMIN_PW=$ADMIN_PW" --env="SUFFIX=$SUFFIX" --env="FORWARD=$FORWARD" --env="RAFT_PORT=$RAFT_PORT" \
   --command -- sh -s < "$INNER" 2> >(while read -r l; do

@@ -117,7 +117,8 @@ done
 
 # A write after the joins reaches every member.
 L=$(leader)
-c ldapadd -x -H "ldap://talaan-$((L - 1)).talaan-headless:3389" -D "cn=admin,$SUFFIX" -w "$ADMIN_PW" >/dev/null 2>&1 <<LDIF || fail "write after join"
+# -i: the LDIF comes on stdin (without it ldapadd reads nothing and exits 0).
+k exec -i client -- ldapadd -x -H "ldap://talaan-$((L - 1)).talaan-headless:3389" -D "cn=admin,$SUFFIX" -w "$ADMIN_PW" >/dev/null 2>&1 <<LDIF || fail "write after join"
 dn: uid=after-join,ou=people,$SUFFIX
 objectClass: inetOrgPerson
 uid: after-join
