@@ -7,6 +7,11 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- `hosts/real-gateways-test.sh` and the `real-gateways` workflow: Talaan's forward auth behind real Traefik
+  (`forwardAuth`), nginx (`auth_request`) and Envoy (`ext_authz`, HTTP), built from talaan main: no credentials,
+  a good login (the app sees `X-Talaan-User`), a wrong password, a user outside the group (policy by DN), and must
+  change at next login (403 with `X-Talaan-Reason`, or a 303 with `[gateway] change_password_url` or nginx's
+  documented mapping). Envoy checks login only, as documented, and passes `X-Talaan-Group-Dns` to the app.
 - `hosts/oid-cleanup-test.sh` and the `oid-cleanup` workflow: the 0.6.0 upgrade notes' cleanup of values written
   under the protected attributes' numeric OIDs (security review LOW-5, rated MEDIUM). Plant, find and delete with
   ldap-utils on v0.5.3, then the same data under main built with talaan-core's fix: `2.5.4.35` is hidden, the

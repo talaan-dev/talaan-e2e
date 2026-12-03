@@ -1,0 +1,47 @@
+name: real-gateways
+# Talaan's forward auth behind real Traefik, nginx and Envoy (talaan main by default): allowed, denied, group policy
+# by DN, and must change at next login (403 with the reason, or a 303). Runs on a PR touching it, or by hand.
+on:
+  pull_request:
+    paths:
+      - hosts/real-gateways-test.sh
+      - .github/workflows/real-gateways.yml
+  workflow_dispatch:
+    inputs:
+      talaan_ref:
+        description: "talaan branch, tag or SHA to build"
+        default: "main"
+permissions:
+  contents: read
+jobs:
+  gateways:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: talaan-dev/talaan
+          ref: ${{ inputs.talaan_ref || 'main' }}
+          path: talaan-src
+          persist-credentials: false
+      - name: Build Talaan (LDAP + gateway)
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ldap-utils
+          docker build -q --build-arg FEATURES=gateway -t talaan:gw talaan-src
+      - name: Run the gateways
+        env:
+          IMAGE: talaan:gw
+          OUT: real-gateways-out
+        run: |
+          rc=0
+          bash hosts/real-gateways-test.sh || rc=$?
+          cat real-gateways-out/report.md >> "$GITHUB_STEP_SUMMARY"
+          exit "$rc"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: real-gateways
+          path: real-gateways-out/
