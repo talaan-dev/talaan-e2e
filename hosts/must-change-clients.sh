@@ -5,13 +5,14 @@
 # same right after the user changed their password (no restart, no cache flush). It records what
 # happens (exit codes, the PAM error, the client's log lines); it doesn't decide what is right.
 #   IMAGE: a Talaan image with enforcement available (default: talaan:local, built by the workflow)
-#   EXTRA_TOML: appended to talaan.toml to turn enforcement on (default: [password] enforce_must_change = true)
+#   EXTRA_TOML: appended to talaan.toml (default: nothing; 0.6.0 enforces by default)
 #   OUT: directory for the report (report.md) and the logs (default: ./must-change-out)
 #   DOCKER: docker or podman (default: docker)
 # Everything (network, containers) is removed at the end, pass or fail.
 set -uo pipefail
 IMAGE=${IMAGE:-talaan:local}
-EXTRA_TOML=${EXTRA_TOML:-$'[password]\nenforce_must_change = true'}
+# Unset: nothing appended (Talaan 0.6.0 enforces by default: [password] enforce_must_change = true).
+EXTRA_TOML=${EXTRA_TOML-}
 OUT=${OUT:-./must-change-out}
 DOCKER=${DOCKER:-docker}
 TAG=mc$$
@@ -85,7 +86,7 @@ cn: staff
 gidNumber: 10010
 member: $RITA
 EOF
-d "$TAG-tools" ldapmodify -x -H ldap://talaan:3389 -D "$ADMIN" -w "$ADMIN_PW" >/dev/null <<EOF || fail "admin reset with pwdReset"
+RESET=$(d "$TAG-tools" ldapmodify -x -H ldap://talaan:3389 -D "$ADMIN" -w "$ADMIN_PW" 2>&1 <<EOF; echo "exit $?"
 dn: $RITA
 changetype: modify
 replace: userPassword
@@ -94,6 +95,7 @@ userPassword: $PW_RESET
 replace: pwdReset
 pwdReset: TRUE
 EOF
+)
 # The server side, as a baseline: rita binds, but a search as rita is refused (53) while marked.
 SERVER_BIND=$(d "$TAG-tools" ldapwhoami -x -H ldap://talaan:3389 -D "$RITA" -w "$PW_RESET" 2>&1; echo "exit $?")
 SERVER_SEARCH=$(d "$TAG-tools" ldapsearch -x -LLL -H ldap://talaan:3389 -D "$RITA" -w "$PW_RESET" -b "ou=people,$SUFFIX" '(uid=rita)' dn 2>&1; echo "exit $?")
@@ -163,6 +165,8 @@ client_log() { # container
   echo "Image: \`$IMAGE\` ($($DOCKER inspect -f '{{.Id}}' "$IMAGE" 2>/dev/null | cut -c1-19)). Enforcement: \`$(echo "$EXTRA_TOML" | tr '\n' ' ')\`"
   echo
   echo "Clients (Debian bookworm): $(d "$TAG-tools" sh -c "dpkg-query -W -f='\${Package} \${Version}, ' sssd-ldap sssd-common nslcd libpam-ldapd pamtester" 2>/dev/null)"
+  echo
+  echo "The admin reset (userPassword + \`pwdReset: TRUE\` in one ldapmodify): \`$(echo "$RESET" | tr '\n' ' ')\`"
   echo
   echo "Server baseline while \`pwdReset: TRUE\`: rita's bind: \`$(echo "$SERVER_BIND" | tr '\n' ' ')\`; a search as rita: \`$(echo "$SERVER_SEARCH" | tr '\n' ' ')\`"
   echo

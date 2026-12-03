@@ -2,7 +2,8 @@ name: must-change-clients
 # Kyle's check for Talaan 0.6.0: what SSSD and nslcd do with a user whose password must change at
 # the next login. Run by hand; the report lands in the job summary and as an artifact.
 on:
-  # On a PR touching it: the harness itself, against the released 0.5.3 (no enforcement there).
+  # On a PR touching it: built from talaan's CI-only must-change-wiring branch (Franco; enforcement
+  # on by default), pinned by SHA.
   pull_request:
     paths:
       - hosts/must-change-clients.sh
@@ -16,11 +17,11 @@ on:
       talaan_ref:
         description: "talaan branch, tag or SHA to build when no image is given"
         required: false
-        default: "main"
+        default: "b03c1522efe30d698206af284b5e5446bc0ad309"
       extra_toml:
-        description: "Appended to talaan.toml to turn enforcement on"
+        description: "Appended to talaan.toml (0.6.0 enforces by default: nothing needed)"
         required: false
-        default: "[password]\nenforce_must_change = true"
+        default: ""
 permissions:
   contents: read
 jobs:
@@ -32,20 +33,20 @@ jobs:
         with:
           persist-credentials: false
       - name: Check out talaan to build
-        if: github.event_name == 'workflow_dispatch' && inputs.image == ''
+        if: inputs.image == ''
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: talaan-dev/talaan
-          ref: ${{ inputs.talaan_ref }}
+          ref: ${{ inputs.talaan_ref || 'b03c1522efe30d698206af284b5e5446bc0ad309' }}
           path: talaan-src
           persist-credentials: false
       - name: Build the Talaan image
-        if: github.event_name == 'workflow_dispatch' && inputs.image == ''
+        if: inputs.image == ''
         run: docker build -q -t talaan:local talaan-src
       - name: Run the clients
         env:
-          IMAGE: ${{ github.event_name == 'pull_request' && 'ghcr.io/talaan-dev/talaan:0.5.3' || (inputs.image != '' && inputs.image || 'talaan:local') }}
-          EXTRA_TOML_IN: ${{ github.event_name == 'workflow_dispatch' && inputs.extra_toml || '' }}
+          IMAGE: ${{ inputs.image != '' && inputs.image || 'talaan:local' }}
+          EXTRA_TOML_IN: ${{ inputs.extra_toml }}
           OUT: must-change-out
         run: |
           # The input carries "\n" literally; the script wants real newlines.
