@@ -1,0 +1,55 @@
+name: raft-throughput
+# Raft write throughput on the runner's local disk (talaan main by default): three members in containers, LDAP
+# writes sequential and in parallel, and the members' timeout lines. A measurement: the report is the result.
+on:
+  pull_request:
+    paths:
+      - hosts/raft-throughput-test.sh
+      - .github/workflows/raft-throughput.yml
+  workflow_dispatch:
+    inputs:
+      talaan_ref:
+        description: "talaan branch, tag or SHA to build"
+        default: "main"
+      n:
+        description: "entries per run"
+        default: "2000"
+      streams:
+        description: "parallel writers in the last run"
+        default: "4"
+permissions:
+  contents: read
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: talaan-dev/talaan
+          ref: ${{ inputs.talaan_ref || 'main' }}
+          path: talaan-src
+          persist-credentials: false
+      - name: Build Talaan (LDAP + raft)
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ldap-utils bc
+          docker build -q --build-arg FEATURES=raft -t talaan:raft talaan-src
+      - name: Measure
+        env:
+          IMAGE: talaan:raft
+          N: ${{ inputs.n || '2000' }}
+          STREAMS: ${{ inputs.streams || '4' }}
+          OUT: raft-throughput-out
+        run: |
+          rc=0
+          bash hosts/raft-throughput-test.sh || rc=$?
+          cat raft-throughput-out/report.md >> "$GITHUB_STEP_SUMMARY"
+          exit "$rc"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: raft-throughput
+          path: raft-throughput-out/
