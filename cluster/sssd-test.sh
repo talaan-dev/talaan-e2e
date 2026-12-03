@@ -160,7 +160,7 @@ ok "added $BULK posixAccounts in $(( $(date +%s) - t0 ))s"
 BINDDN="cn=admin,$SUFFIX"; BINDPW="$ADMIN_PW"
 [ "$LIMITS" = 1 ] && { BINDDN="$SVC_DN"; BINDPW="$SVC_PW"; }
 sed -i "s|^ldap_default_bind_dn = .*|ldap_default_bind_dn = $BINDDN|; s|^ldap_default_authtok = .*|ldap_default_authtok = $BINDPW|" /etc/sssd/sssd.conf
-grep -q '^enumerate' /etc/sssd/sssd.conf || sed -i 's/^\[domain\/talaan\]$/[domain\/talaan]\nenumerate = true\nldap_page_size = 500/' /etc/sssd/sssd.conf
+grep -q '^enumerate' /etc/sssd/sssd.conf || sed -i 's/^\[domain\/talaan\]$/[domain\/talaan]\nenumerate = true\nldap_page_size = 500\ndebug_level = 3/' /etc/sssd/sssd.conf
 cat > /usr/local/bin/sssd-fresh <<'SH'
 #!/bin/sh
 # No procps in the image: stop sssd by its pid file (and wait until it's gone) before the restart.
@@ -192,12 +192,19 @@ if [ "$LIMITS" = 1 ] && [ "$BULK" -gt 0 ]; then
     --reuse-values --set "limits.exempt[0]=${SVC_DN//,/\\,}" >/dev/null || fail "helm upgrade (exempt)"
   kubectl -n "$NS" rollout status statefulset/talaan --timeout=180s >/dev/null || fail "talaan after the upgrade"
   kubectl -n "$NS" get configmap -o yaml | grep -q 'sssd-bind' && ok "limits.exempt holds the bind account" || fail "exempt not rendered"
-  OUT=$(kubectl -n "$NS" exec -i sssd -- env BULK="$BULK" bash -s 2>&1 <<'PHASE2'
+  OUT=$(kubectl -n "$NS" exec -i sssd -- env BULK="$BULK" NS="$NS" SUFFIX="$SUFFIX" SVC_DN="$SVC_DN" SVC_PW="$SVC_PW" bash -s 2>&1 <<'PHASE2'
 fail() { echo "FAIL: $*"; exit 1; }
 ok() { echo "PASS: $*"; }
 sleep 5; sssd-fresh
 prev=-1; for _ in $(seq 1 60); do n=$(getent passwd | grep -c '^b[0-9]'); [ "$n" = "$prev" ] && [ "$n" -gt 0 ] && break; prev=$n; sleep 5; done
-[ "$n" = "$BULK" ] && ok "bind account exempt: SSSD enumerated all $BULK" || fail "exempt: enumerated $n of $BULK"
+if [ "$n" != "$BULK" ]; then
+  # What went wrong: does the server still limit the bind account, or is SSSD not talking to it?
+  echo "  single lookup: $(getent passwd b00001 || echo none)"
+  echo "  paged search as the bind account: $(LDAPTLS_CACERT=/ca/ca.crt ldapsearch -x -ZZ -LLL -H "ldap://talaan.$NS.svc" -D "$SVC_DN" -w "$SVC_PW" -E pr=500/noprompt -b "ou=people,$SUFFIX" '(uid=b*)' dn 2>&1 | grep -c '^dn:') entries"
+  echo "  sssd log:"; tail -15 /var/log/sssd/sssd_talaan.log 2>/dev/null | cut -c1-220 | sed 's/^/    /'
+  fail "exempt: enumerated $n of $BULK"
+fi
+ok "bind account exempt: SSSD enumerated all $BULK"
 echo "PHASE2-OK"
 PHASE2
 ); echo "$OUT"
