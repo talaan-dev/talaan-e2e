@@ -150,8 +150,9 @@ probe() { # container password
   local c=$1 pw=$2 g i a m
   g=$(d "$c" sh -c 'for t in 1 2 3 4 5; do getent passwd rita && exit 0; sleep 1; done; exit 2' 2>&1); g="exit $? ${g:+| $g}"
   i=$(d "$c" id rita 2>&1); i="exit $? | $i"
-  a=$(printf '%s\n' "$pw" | d "$c" pamtester -v talaan-test rita authenticate 2>&1 | tr '\n' ' '); a="exit ${PIPESTATUS[1]} | $a"
-  m=$(d "$c" pamtester -v talaan-test rita acct_mgmt 2>&1 | tr '\n' ' '); m="exit ${PIPESTATUS[0]} | $m"
+  # $? of a command substitution is its pipeline's last command: here pamtester (via exec).
+  a=$(printf '%s\n' "$pw" | d "$c" pamtester -v talaan-test rita authenticate 2>&1); a="exit $? | $(tr '\n' ' ' <<<"$a")"
+  m=$(d "$c" pamtester -v talaan-test rita acct_mgmt 2>&1); m="exit $? | $(tr '\n' ' ' <<<"$m")"
   printf '| %s | `%s` | `%s` | `%s` | `%s` |\n' "${c#"$TAG"-}" "$g" "$i" "$a" "$m"
 }
 client_log() { # container
