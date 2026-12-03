@@ -7,6 +7,10 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- `hosts/must-change-clients.sh` and the `must-change-clients` workflow (run by hand, or on a PR touching them):
+  what SSSD and nss-pam-ldapd (nslcd) do with a user whose password must change at the next login (Talaan 0.6.0).
+  The report goes to the job summary and an artifact. Measured: SSSD logins still succeed; nslcd logins fail
+  until the password is changed; both work after the change.
 - `cluster/raft-test.sh`: a 3-member Raft cluster from the chart: follower writes, a hard kill of the leader during
   writes (no acknowledged write lost), a wiped founder refusing on every restart (regression test for talaan#10),
   its replacement under a new id with the write pause measured and its data equal to the others'; `PARTITION=1`
