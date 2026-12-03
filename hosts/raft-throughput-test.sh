@@ -10,6 +10,7 @@ OUT=${OUT:-./raft-throughput-out}
 TAG=rt$$ NET=rt$$-net SUFFIX=dc=example,dc=org ADMIN="cn=admin,dc=example,dc=org"
 ADMIN_PW="rt-admin-$(head -c 9 /dev/urandom | od -An -tx1 | tr -d ' \n')"
 SECRET="$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+TOKEN="$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')"   # members report failed logins to the leader with it
 WORK=$(mktemp -d); mkdir -p "$OUT"; : > "$OUT/report.md"
 cleanup() { for i in 1 2 3; do docker logs "$TAG-t$i" > "$OUT/t$i.log" 2>&1; docker rm -f "$TAG-t$i" >/dev/null 2>&1; done
             docker network rm "$NET" >/dev/null 2>&1; rm -rf "$WORK"; }
@@ -20,6 +21,7 @@ docker network create "$NET" >/dev/null || die network
 for i in 1 2 3; do
   cat > "$WORK/t$i.toml" <<EOF2
 suffix = "$SUFFIX"
+api_token = "$TOKEN"
 [ldap]
 listen = "0.0.0.0:3389"
 [http]
