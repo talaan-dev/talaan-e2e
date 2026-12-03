@@ -37,7 +37,7 @@ d() { $DOCKER exec -i "$@"; }
 $DOCKER network create "$NET" >/dev/null || fail "network"
 cat > "$WORK/talaan.toml" <<EOF
 suffix = "$SUFFIX"
-# data_dir: the image's default (/var/lib/talaan, writable by its user); /tmp isn't.
+# data_dir: TALAAN_DATA_DIR below, a tmpfs.
 [ldap]
 listen = "0.0.0.0:3389"
 [http]
@@ -45,7 +45,9 @@ listen = "0.0.0.0:8080"
 $EXTRA_TOML
 EOF
 chmod 644 "$WORK/talaan.toml"
+# The data directory: a tmpfs the image's non-root user can write (Kubernetes gives it a volume).
 $DOCKER run -d --name "$TAG-talaan" --network "$NET" --network-alias talaan -e TALAAN_ADMIN_PASSWORD="$ADMIN_PW" \
+  --tmpfs /var/lib/talaan:rw,mode=1777 -e TALAAN_DATA_DIR=/var/lib/talaan \
   -v "$WORK/talaan.toml:/etc/talaan/talaan.toml:ro" "$IMAGE" --config /etc/talaan/talaan.toml >/dev/null \
   || fail "start $IMAGE"
 
