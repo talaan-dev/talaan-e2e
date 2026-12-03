@@ -7,6 +7,17 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- `hosts/oid-cleanup-test.sh` and the `oid-cleanup` workflow: the 0.6.0 upgrade notes' cleanup of values written
+  under the protected attributes' numeric OIDs (security review LOW-5, rated MEDIUM). Plant, find and delete with
+  ldap-utils on v0.5.3, then the same data under main built with talaan-core's fix: `2.5.4.35` is hidden, the
+  admin's delete works, and writing by OID is refused.
+- `hosts/nginx-auth-request-test.sh` and the `nginx-auth-request` workflow: the documented nginx example for
+  talaan-gateway's must-change answer (only a 403 with `X-Talaan-Reason: password-change-required` becomes a 303;
+  a 403 for a missing group stays a 403), against real nginx and a stub auth endpoint.
+- `hosts/must-change-clients.sh` and the `must-change-clients` workflow (run by hand, or on a PR touching them):
+  what SSSD and nss-pam-ldapd (nslcd) do with a user whose password must change at the next login (Talaan 0.6.0).
+  The report goes to the job summary and an artifact. Measured: SSSD logins still succeed; nslcd logins fail
+  until the password is changed; both work after the change.
 - `cluster/raft-test.sh`: a 3-member Raft cluster from the chart: follower writes, a hard kill of the leader during
   writes (no acknowledged write lost), a wiped founder refusing on every restart (regression test for talaan#10),
   its replacement under a new id with the write pause measured and its data equal to the others'; `PARTITION=1`
