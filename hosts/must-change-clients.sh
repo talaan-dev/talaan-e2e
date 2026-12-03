@@ -37,7 +37,7 @@ d() { $DOCKER exec -i "$@"; }
 $DOCKER network create "$NET" >/dev/null || fail "network"
 cat > "$WORK/talaan.toml" <<EOF
 suffix = "$SUFFIX"
-data_dir = "/tmp/data"
+# data_dir: the image's default (/var/lib/talaan, writable by its user); /tmp isn't.
 [ldap]
 listen = "0.0.0.0:3389"
 [http]
