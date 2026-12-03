@@ -27,11 +27,24 @@ All notable changes to this project are documented here. The format follows
 - `cluster/selftest-has.sh`: shows that the `has` helper catches a log line under `pipefail` where
   `| grep -q` misses it (no Kubernetes needed).
 
+- `hosts/high34-test.sh` (podman): the HIGH-34 release gate (GHSA-g898-9h32-wpw2). A filter on a value the
+  caller can't read must match nothing over LDAP (plain, paged, `asOf`), compare and modify, `/api/v1/search`,
+  `/ui/search` and MCP; also LDAP attribute options and the `ACCOUNT_STATE` case. 153/153 on 0.5.2 edge, fails on 0.5.0.
+- `hosts/docs-commands-test.sh` (podman): runs the documented CLI commands (the docs' e2e manifest) against a
+  release image.
+- `hosts/cli-no-ca-test.sh` (podman): the CLI without a CA store (talaan#29). 12/12 on 0.5.3 edge; 0.5.2 panics.
+- `cluster/late-joiner-test.sh`: a member added after the cluster took a snapshot (`cluster.snapshotEvery=100`,
+  300 entries). Grows 3 -> 5, asserts rollout status and the new members' data, then scales back to 3.
+  `EXPECT_NO_RESTART=1` fails if existing members restart on the member-list change (chart 0.6.3).
+- `cluster/sssd-test.sh`: `BULK` (5200 posixAccounts) and `LIMITS` (size and paged limits on, then exempt);
+  phase-2 diagnostics (a single lookup, a paged search as the bind account, the sssd log).
+
 ### Changed
 - `cluster/raft-test.sh`: `RAFT_PORT` (default 7946): the cluster runs Raft on its own port (`insecureRaft`, a
   throwaway test), as chart 0.6.1 requires; member 7 is added on that port. `RAFT_PORT=` keeps the 0.4 layout for
   charts up to 0.6.0. The `PARTITION=1` egress policy still cuts the founder off: the chart's default
-  NetworkPolicy (0.6.1) restricts ingress only.
+  NetworkPolicy (0.6.1) restricts ingress only. Its client gets a test NetworkPolicy to reach the Raft port, and
+  `/raft/status` is read there.
 - Cargo.toml version 0.3.0, matching the last tag (Carmen).
 
 ### Fixed

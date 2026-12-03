@@ -67,8 +67,9 @@ start=$(date +%s)
 # adds only what's missing.
 for _ in 1 2 3 4 5; do
   L=$(leader)
-  c ldapadd -x -c -H "ldap://talaan-$((L - 1)).talaan-headless:3389" -D "cn=admin,$SUFFIX" -w "$ADMIN_PW" \
-    -f /tmp/seed.ldif >/dev/null 2>&1
+  OUT=$(c ldapadd -x -c -H "ldap://talaan-$((L - 1)).talaan-headless:3389" -D "cn=admin,$SUFFIX" -w "$ADMIN_PW" \
+    -f /tmp/seed.ldif 2>&1 | grep -viE '^adding new entry|^$' | sort | uniq -c | sort -rn | head -3)
+  [ -n "$OUT" ] && echo "  seed pass (leader $L): $(echo "$OUT" | tr '\n' ' ' | cut -c1-300)"
   [ "$(people_on $((L - 1)))" -ge "$ENTRIES" ] && break
 done
 N0=$(people_on $((L - 1)))
