@@ -1,0 +1,54 @@
+name: raft-variants
+# The 0.6.1 append-timeout candidates, measured against each other on one runner: talaan main built with talaan-raft
+# at the baseline and at each candidate revision, then hosts/raft-throughput-test.sh interleaved over several rounds.
+on:
+  pull_request:
+    paths:
+      - hosts/raft-variants-compare.sh
+      - .github/workflows/raft-variants.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  # talaan-raft revisions: baseline (main), A (timeouts aren't Unreachable), B (400 ms appends), A+B.
+  RAFT_BASE: bb90944de86c465050de6d0c76186f6f53257a9c
+  RAFT_A: 5bc7b990507450cbef2806ab05b78abe9f9dac5d
+  RAFT_B: d75d3b683b6b100c00c7e344194311c6fe496aef
+  RAFT_AB: 8b5b2b2e65f4ff30103de5ddc34a51553ecf74c2
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: talaan-dev/talaan
+          ref: main
+          path: talaan-src
+          persist-credentials: false
+      - name: Build one image per talaan-raft revision
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ldap-utils bc
+          for v in base a b ab; do
+            var="RAFT_$(echo "$v" | tr a-z A-Z)"; rev="${!var}"
+            rm -rf "src-$v" && cp -r talaan-src "src-$v"
+            printf '\n[patch.crates-io]\ntalaan-raft = { git = "https://github.com/talaan-dev/talaan-raft", rev = "%s" }\n' "$rev" >> "src-$v/Cargo.toml"
+            (cd "src-$v" && cargo update -q -p talaan-raft && grep -A2 'name = "talaan-raft"' Cargo.lock | grep source)
+            docker build -q --build-arg FEATURES=raft -t "talaan:raft-$v" "src-$v"
+          done
+      - name: Compare, interleaved
+        env:
+          VARIANTS: "base=talaan:raft-base A=talaan:raft-a B=talaan:raft-b A+B=talaan:raft-ab"
+          ROUNDS: "3"
+          OUT: raft-variants-out
+        run: |
+          bash hosts/raft-variants-compare.sh
+          cat raft-variants-out/report.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: raft-variants
+          path: raft-variants-out/
