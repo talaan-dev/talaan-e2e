@@ -8,9 +8,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 - `hosts/oid-cleanup-test.sh` and the `oid-cleanup` workflow: the 0.6.0 upgrade notes' cleanup of values written
-  under the protected attributes' numeric OIDs (security review LOW-5). Plant, find and delete with ldap-utils on
-  v0.5.3, then the same data under main built with talaan-core's fix: `2.5.4.35` is hidden, the admin's delete
-  works, and writing by OID is refused.
+  under the protected attributes' numeric OIDs (security review LOW-5, rated MEDIUM). Plant, find and delete with
+  ldap-utils on v0.5.3, then the same data under main built with talaan-core's fix: `2.5.4.35` is hidden, the
+  admin's delete works, and writing by OID is refused.
 - `hosts/nginx-auth-request-test.sh` and the `nginx-auth-request` workflow: the documented nginx example for
   talaan-gateway's must-change answer (only a 403 with `X-Talaan-Reason: password-change-required` becomes a 303;
   a 403 for a missing group stays a 403), against real nginx and a stub auth endpoint.
