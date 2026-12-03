@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Raft write throughput on local storage (no Ceph): three Talaan members in containers on one host, writes over
 # LDAP, and how many Raft append/heartbeat timeouts the members log while doing it. A measurement for the 0.6.1
-# append-timeout item: the report is the result; it fails only if the cluster doesn't form or the members disagree.
+# append-timeout item: the report is the result; it fails only if the cluster doesn't form or the members still disagree after 60 s.
 #   IMAGE: a Talaan image with raft (0.6.0+). N: entries per run (default 2000). STREAMS: parallel writers (4).
 #   Needs docker and ldap-utils.
 set -uo pipefail
@@ -75,11 +75,17 @@ run() { # name member prefix streams
 run "sequential, through member 1" 1 a 1
 run "sequential, through member 2" 2 b 1
 run "$STREAMS streams, through member 3" 3 c "$STREAMS"
-# Every member applies everything.
-sleep 5
+# The members must agree with each other (polled, up to 60 s); how many of the attempted writes they hold is data:
+# writes refused under load are part of what's measured.
 want=$(( (N) + (N) + (N / STREAMS) * STREAMS ))
+for _ in $(seq 30); do
+  c1=$(count 1); c2=$(count 2); c3=$(count 3)
+  [ "$c1" = "$c2" ] && [ "$c2" = "$c3" ] && break
+  sleep 2
+done
 note ""
-for i in 1 2 3; do c=$(count "$i"); note "- member $i holds $c of $want entries"; [ "$c" = "$want" ] || bad=1; done
+note "- members hold $c1 / $c2 / $c3 entries; $want writes were attempted"
+[ "$c1" = "$c2" ] && [ "$c2" = "$c3" ] || bad=1
 note ""
 note "Timeouts in the members' logs (append / heartbeat / RPC):"
 for i in 1 2 3; do
