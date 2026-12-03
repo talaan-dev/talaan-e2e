@@ -1,0 +1,67 @@
+name: oid-cleanup
+# The 0.6.0 upgrade notes' OID cleanup (security review LOW-5): plant, find and delete values under the protected
+# attributes' numeric OIDs on talaan v0.5.3, then the same data under talaan main built with talaan-core's fix.
+on:
+  pull_request:
+    paths:
+      - hosts/oid-cleanup-test.sh
+      - .github/workflows/oid-cleanup.yml
+  workflow_dispatch:
+    inputs:
+      old_ref:
+        description: "talaan ref for the old server"
+        default: "v0.5.3"
+      new_ref:
+        description: "talaan ref for the new server"
+        default: "main"
+      core_ref:
+        description: "talaan-core commit patched into the new server (empty: as locked)"
+        default: "40ab6078cec9abbc65cda899bc84aa2caea6abfa"
+permissions:
+  contents: read
+jobs:
+  oid-cleanup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: talaan-dev/talaan
+          ref: ${{ inputs.old_ref || 'v0.5.3' }}
+          path: old-src
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: talaan-dev/talaan
+          ref: ${{ inputs.new_ref || 'main' }}
+          path: new-src
+          persist-credentials: false
+      - name: Patch talaan-core into the new server
+        env:
+          CORE_REF: ${{ github.event_name == 'workflow_dispatch' && inputs.core_ref || '40ab6078cec9abbc65cda899bc84aa2caea6abfa' }}
+        run: |
+          [ -z "$CORE_REF" ] && exit 0
+          printf '\n[patch.crates-io]\ntalaan-core = { git = "https://github.com/talaan-dev/talaan-core", rev = "%s" }\n' "$CORE_REF" >> new-src/Cargo.toml
+          cd new-src && cargo update -p talaan-core && grep -A2 'name = "talaan-core"' Cargo.lock
+      - name: Build both images
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ldap-utils
+          docker build -q --build-arg FEATURES=ldaps -t talaan:old old-src
+          docker build -q --build-arg FEATURES=ldaps -t talaan:new new-src
+      - name: Run the cleanup
+        env:
+          OLD_IMAGE: talaan:old
+          NEW_IMAGE: talaan:new
+          OUT: oid-cleanup-out
+        run: |
+          bash hosts/oid-cleanup-test.sh; rc=$?
+          cat oid-cleanup-out/report.md >> "$GITHUB_STEP_SUMMARY"
+          exit $rc
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: oid-cleanup
+          path: oid-cleanup-out/
