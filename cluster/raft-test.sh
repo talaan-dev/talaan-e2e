@@ -9,7 +9,10 @@
 # FORWARD_WRITES=true|false (chart >= 0.6.0): sets cluster.forwardWrites; the follower-write checks
 # follow the rendered config (on: 201/added, once everywhere; off: 503/referral, nothing written).
 # PARTITION=1 (image >= 0.4.3): also cut the wiped founder off from its peers first.
+# RAFT_PORT (default 7946; image >= 0.5.0, needed from chart 0.6.1): Raft on its own port, plain
+# (insecureRaft: a throwaway test). Empty: the 0.4 layout on the HTTP port (charts up to 0.6.0).
 set -uo pipefail
+RAFT_PORT=${RAFT_PORT-7946}
 NS=${NS:-talaan-raft-test}
 STORAGE_CLASS=${STORAGE_CLASS:-ceph-rbd-infra-k8s}
 # PARTITION=1 lets the cut-off pod reach DNS only: the node-local DNS cache (NodeLocal DNSCache's
@@ -43,7 +46,8 @@ k create secret generic talaan --from-literal=admin-password="$ADMIN_PW" \
 helm install talaan "$CHART" ${CHART_VERSION:+--version "$CHART_VERSION"} -n "$NS" \
   --set suffix="${SUFFIX//,/\\,}" --set persistence.storageClass="$STORAGE_CLASS" \
   --set cluster.enabled=true --set replicaCount=3 ${IMAGE_TAG:+--set image.tag="$IMAGE_TAG"} \
-  ${FORWARD_WRITES:+--set cluster.forwardWrites="$FORWARD_WRITES"} >/dev/null || fail "helm install"
+  ${FORWARD_WRITES:+--set cluster.forwardWrites="$FORWARD_WRITES"} \
+  ${RAFT_PORT:+--set cluster.raftPort="$RAFT_PORT" --set cluster.insecureRaft=true} >/dev/null || fail "helm install"
 k rollout status statefulset/talaan --timeout=300s >/dev/null || fail "members did not become ready"
 ok "3 members ready: $(k get pod talaan-0 -o jsonpath='{.spec.containers[0].image}'), podManagementPolicy=$(k get sts talaan -o jsonpath='{.spec.podManagementPolicy}')"
 k get pdb talaan -o jsonpath='{.spec.maxUnavailable}' 2>/dev/null | has -x 1 && ok "PodDisruptionBudget maxUnavailable=1" || fail "PDB"
@@ -53,7 +57,9 @@ for i in $(seq 1 30); do status 0 | has "leader [123]" && break; sleep 2; done
 S0=$(status 0); echo "$S0" | sed 's/^/  /'
 echo "$S0" | has "voters: \[1, 2, 3\]" && ok "cluster status (talaan-0): three voters" || fail "status: $S0"
 L0=$(echo "$S0" | sed -n 's/.*leader \([0-9]\).*/\1/p')
+# A member that joined last may still be a learner for a moment: wait for it to agree.
 for p in 1 2; do
+  for _ in $(seq 1 30); do [ "$(status $p | sed -n 's/.*leader \([0-9]\).*/\1/p')" = "$L0" ] && break; sleep 2; done
   [ "$(status $p | sed -n 's/.*leader \([0-9]\).*/\1/p')" = "$L0" ] || fail "talaan-$p sees another leader: $(status $p | head -1)"
 done
 ok "every member agrees: leader is member $L0 (pod talaan-$((L0 - 1)))"
@@ -68,9 +74,11 @@ apk add -q --no-cache curl jq openldap-clients >/dev/null 2>&1 || { echo "FAIL: 
 fail() { echo "FAIL: $*"; exit 1; }
 ok() { echo "PASS: $*"; }
 pod() { echo "http://talaan-$1.talaan-headless:8080"; }
+# /raft/* is on the Raft port when Raft has its own (RAFT_PORT), else on the HTTP port.
+rpod() { echo "http://talaan-$1.talaan-headless:${RAFT_PORT:-8080}"; }
 leader() { # member id of the leader, asked of any member that answers
   for p in 0 1 2; do
-    l=$(curl -s -m 3 -H "Authorization: Bearer $CSECRET" "$(pod $p)/raft/status" | jq -r '.leader // empty' 2>/dev/null)
+    l=$(curl -s -m 3 -H "Authorization: Bearer $CSECRET" "$(rpod $p)/raft/status" | jq -r '.leader // empty' 2>/dev/null)
     [ -n "$l" ] && { echo "$l"; return; }
   done
 }
@@ -141,8 +149,19 @@ echo "ALL PASSED (part 1)"
 INNER
 # The write loop prints KILL_NOW to stderr after 20 writes; then the leader pod is force-deleted.
 LPOD="talaan-$((L0 - 1))"
+# From chart 0.6.1 a NetworkPolicy closes the Raft port to anything outside the release; this test's
+# client reads /raft/status there, so it gets its own allowance (policies add up; the chart's stays).
+k apply -f - >/dev/null <<'NP' || fail "test NetworkPolicy"
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: raft-test-client }
+spec:
+  podSelector: { matchLabels: { app.kubernetes.io/name: talaan } }
+  policyTypes: [Ingress]
+  ingress: [{ from: [{ podSelector: { matchLabels: { run: tester } } }] }]
+NP
 k run tester --image=alpine:3.20 --restart=Never -i --rm --quiet \
-  --env="TOKEN=$TOKEN" --env="CSECRET=$CSECRET" --env="ADMIN_PW=$ADMIN_PW" --env="SUFFIX=$SUFFIX" --env="FORWARD=$FORWARD" \
+  --env="TOKEN=$TOKEN" --env="CSECRET=$CSECRET" --env="ADMIN_PW=$ADMIN_PW" --env="SUFFIX=$SUFFIX" --env="FORWARD=$FORWARD" --env="RAFT_PORT=$RAFT_PORT" \
   --command -- sh -s < "$INNER" 2> >(while read -r l; do
     if [ "$l" = KILL_NOW ]; then k delete pod "$LPOD" --grace-period=0 --force >/dev/null 2>&1; echo "  (hard-killed the leader pod $LPOD)"; else echo "$l"; fi; done) \
   | tee /tmp/raft-part1.$$ ; grep -q "ALL PASSED (part 1)" /tmp/raft-part1.$$ || { rm -f /tmp/raft-part1.$$; fail "part 1"; }
@@ -235,7 +254,7 @@ helm upgrade talaan "$CHART" ${CHART_VERSION:+--version "$CHART_VERSION"} -n "$N
 sleep 5; k delete pod talaan-0 --grace-period=0 --force >/dev/null 2>&1
 for i in $(seq 1 60); do k logs talaan-0 2>/dev/null | has -iE "waiting|join|cluster add" && break; sleep 3; done
 echo "  talaan-0 now: $(k logs talaan-0 2>/dev/null | grep -iE 'cluster|join|wait' | tail -1 | cut -c1-200)"
-CLI 1 cluster add 7 --raft-url http://talaan-0.talaan-headless:8080 \
+CLI 1 cluster add 7 --raft-url "http://talaan-0.talaan-headless:${RAFT_PORT:-8080}" \
   --ldap-url ldap://talaan-0.talaan-headless:3389 --api-url http://talaan-0.talaan-headless:8080 | tail -1
 for i in $(seq 1 60); do status 1 | has "voters: \[2, 3, 7\]" && break; sleep 3; done
 status 1 | has "voters: \[2, 3, 7\]" && ok "talaan-0 is back as member 7: $(status 1 | head -1)" || fail "add 7: $(status 1 | head -3)"
