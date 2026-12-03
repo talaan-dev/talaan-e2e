@@ -85,6 +85,8 @@ for _ in $(seq 30); do
 done
 note ""
 note "- members hold $c1 / $c2 / $c3 entries; $want writes were attempted"
+# 0/0/0 "agrees" too: a failed search counts 0, so a dead cluster must not pass.
+[ "$c1" -gt 0 ] || die "member 1 holds no entries (searches failing, or no write landed)"
 [ "$c1" = "$c2" ] && [ "$c2" = "$c3" ] || bad=1
 note ""
 note "Timeouts in the members' logs (append / heartbeat / RPC):"
