@@ -7,6 +7,9 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- `hosts/nginx-auth-request-test.sh` and the `nginx-auth-request` workflow: the documented nginx example for
+  talaan-gateway's must-change answer (only a 403 with `X-Talaan-Reason: password-change-required` becomes a 303;
+  a 403 for a missing group stays a 403), against real nginx and a stub auth endpoint.
 - `hosts/must-change-clients.sh` and the `must-change-clients` workflow (run by hand, or on a PR touching them):
   what SSSD and nss-pam-ldapd (nslcd) do with a user whose password must change at the next login (Talaan 0.6.0).
   The report goes to the job summary and an artifact. Measured: SSSD logins still succeed; nslcd logins fail
