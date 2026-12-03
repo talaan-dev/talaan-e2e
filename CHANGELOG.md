@@ -7,6 +7,9 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- `hosts/raft-throughput-test.sh` and the `raft-throughput` workflow: Raft write throughput on the runner's local disk
+  (three members in containers, LDAP writes sequential through a follower and the leader, and in parallel), whether
+  the members agree, and their timeout log lines. First run (talaan main): 160-214 writes/s, 0 timeouts.
 - `hosts/real-gateways-test.sh` and the `real-gateways` workflow: Talaan's forward auth behind real Traefik
   (`forwardAuth`), nginx (`auth_request`) and Envoy (`ext_authz`, HTTP), built from talaan main: no credentials,
   a good login (the app sees `X-Talaan-User`), a wrong password, a user outside the group (policy by DN), and must
