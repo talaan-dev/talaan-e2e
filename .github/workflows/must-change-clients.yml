@@ -1,0 +1,60 @@
+name: must-change-clients
+# Kyle's check for Talaan 0.6.0: what SSSD and nslcd do with a user whose password must change at
+# the next login. Run by hand; the report lands in the job summary and as an artifact.
+on:
+  # On a PR touching it: built from talaan main after #38 (enforcement
+  # on by default), pinned by SHA.
+  pull_request:
+    paths:
+      - hosts/must-change-clients.sh
+      - .github/workflows/must-change-clients.yml
+  workflow_dispatch:
+    inputs:
+      image:
+        description: "A Talaan image with must-change enforcement (empty: build talaan_ref)"
+        required: false
+        default: ""
+      talaan_ref:
+        description: "talaan branch, tag or SHA to build when no image is given"
+        required: false
+        default: "4b858862c5685c21d5cee9cb644fecb49e0a0568"
+      extra_toml:
+        description: "Appended to talaan.toml (0.6.0 enforces by default: nothing needed)"
+        required: false
+        default: ""
+permissions:
+  contents: read
+jobs:
+  clients:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out talaan to build
+        if: inputs.image == ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: talaan-dev/talaan
+          ref: ${{ inputs.talaan_ref || '4b858862c5685c21d5cee9cb644fecb49e0a0568' }}
+          path: talaan-src
+          persist-credentials: false
+      - name: Build the Talaan image
+        if: inputs.image == ''
+        run: docker build -q -t talaan:local talaan-src
+      - name: Run the clients
+        env:
+          IMAGE: ${{ inputs.image != '' && inputs.image || 'talaan:local' }}
+          EXTRA_TOML_IN: ${{ inputs.extra_toml }}
+          OUT: must-change-out
+        run: |
+          # The input carries "\n" literally; the script wants real newlines.
+          export EXTRA_TOML="$(printf '%b' "$EXTRA_TOML_IN")"
+          bash hosts/must-change-clients.sh
+          cat must-change-out/report.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: must-change-clients
+          path: must-change-out/
