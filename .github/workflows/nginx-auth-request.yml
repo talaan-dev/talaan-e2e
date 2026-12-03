@@ -1,0 +1,23 @@
+name: nginx-auth-request
+# The documented nginx example for talaan-gateway's must-change answer (README, docs api-gateways.md): only a 403 with
+# X-Talaan-Reason: password-change-required is redirected. Runs on a PR touching it, or by hand.
+on:
+  pull_request:
+    paths:
+      - hosts/nginx-auth-request-test.sh
+      - .github/workflows/nginx-auth-request.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  nginx:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install nginx
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq nginx-light || sudo apt-get install -y -qq nginx
+      - name: Run the example
+        run: bash hosts/nginx-auth-request-test.sh

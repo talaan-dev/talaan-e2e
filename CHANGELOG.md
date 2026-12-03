@@ -7,6 +7,9 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- `hosts/nginx-auth-request-test.sh` and the `nginx-auth-request` workflow: the documented nginx example for
+  talaan-gateway's must-change answer (only a 403 with `X-Talaan-Reason: password-change-required` becomes a 303;
+  a 403 for a missing group stays a 403), against real nginx and a stub auth endpoint.
 - `cluster/raft-test.sh`: a 3-member Raft cluster from the chart: follower writes, a hard kill of the leader during
   writes (no acknowledged write lost), a wiped founder refusing on every restart (regression test for talaan#10),
   its replacement under a new id with the write pause measured and its data equal to the others'; `PARTITION=1`
