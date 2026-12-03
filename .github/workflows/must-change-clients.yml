@@ -2,7 +2,7 @@ name: must-change-clients
 # Kyle's check for Talaan 0.6.0: what SSSD and nslcd do with a user whose password must change at
 # the next login. Run by hand; the report lands in the job summary and as an artifact.
 on:
-  # On a PR touching it: built from talaan's CI-only must-change-wiring branch (Franco; enforcement
+  # On a PR touching it: built from talaan main after #38 (enforcement
   # on by default), pinned by SHA.
   pull_request:
     paths:
@@ -17,7 +17,7 @@ on:
       talaan_ref:
         description: "talaan branch, tag or SHA to build when no image is given"
         required: false
-        default: "b03c1522efe30d698206af284b5e5446bc0ad309"
+        default: "4b858862c5685c21d5cee9cb644fecb49e0a0568"
       extra_toml:
         description: "Appended to talaan.toml (0.6.0 enforces by default: nothing needed)"
         required: false
@@ -37,7 +37,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: talaan-dev/talaan
-          ref: ${{ inputs.talaan_ref || 'b03c1522efe30d698206af284b5e5446bc0ad309' }}
+          ref: ${{ inputs.talaan_ref || '4b858862c5685c21d5cee9cb644fecb49e0a0568' }}
           path: talaan-src
           persist-credentials: false
       - name: Build the Talaan image
