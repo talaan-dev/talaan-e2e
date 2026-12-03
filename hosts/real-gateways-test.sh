@@ -4,6 +4,7 @@
 # user gets 403 + X-Talaan-Reason) and `talaan-r` (with [gateway] change_password_url: a 303 there).
 # Users: alice (in cn=devs), bob (not), rita (reset with pwdReset: TRUE). The group is named by DN, as the docs say.
 #   IMAGE: a Talaan image with the gateway module (0.6.0+). Needs docker, curl, ldap-utils.
+# The gateway images are pinned by version and digest (multi-arch index), so a run means the same thing next month.
 set -uo pipefail
 IMAGE=${IMAGE:?}
 OUT=${OUT:-./real-gateways-out}
@@ -85,7 +86,7 @@ EOF2
 }
 talaan talaan 13389 ""
 talaan talaan-r 13390 "change_password_url = \"$CHANGE_URL\""
-docker run -d --name "$TAG-app" --network "$NET" --network-alias app docker.io/traefik/whoami:v1.10 >/dev/null || die app
+docker run -d --name "$TAG-app" --network "$NET" --network-alias app docker.io/traefik/whoami:v1.10.3@sha256:43a68d10b9dfcfc3ffbfe4dd42100dc9aeaf29b3a5636c856337a5940f1b4f1c >/dev/null || die app
 
 # ---- Traefik: :18081 -> talaan, :18082 -> talaan-r ----
 cat > "$WORK/traefik.yml" <<EOF2
@@ -107,7 +108,7 @@ http:
 EOF2
 chmod 644 "$WORK/traefik.yml"
 docker run -d --name "$TAG-traefik" --network "$NET" -p 127.0.0.1:18081:81 -p 127.0.0.1:18082:82 \
-  -v "$WORK/traefik.yml:/etc/traefik/dyn.yml:ro" docker.io/library/traefik:v3.3 \
+  -v "$WORK/traefik.yml:/etc/traefik/dyn.yml:ro" docker.io/library/traefik:v3.3.6@sha256:83f3c843133530e4aa45e6ddc415488583a8a01c88adc5022d415c6e97ceeaae \
   --entrypoints.a.address=:81 --entrypoints.b.address=:82 --providers.file.filename=/etc/traefik/dyn.yml >/dev/null || die traefik
 
 # ---- nginx: :18083 -> talaan, the documented example (only a must-change 403 becomes a 303) ----
@@ -136,7 +137,7 @@ server {
 EOF2
 chmod 644 "$WORK/nginx.conf"
 docker run -d --name "$TAG-nginx" --network "$NET" -p 127.0.0.1:18083:80 \
-  -v "$WORK/nginx.conf:/etc/nginx/conf.d/default.conf:ro" docker.io/library/nginx:1.27-alpine >/dev/null || die nginx
+  -v "$WORK/nginx.conf:/etc/nginx/conf.d/default.conf:ro" docker.io/library/nginx:1.27.5-alpine@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10 >/dev/null || die nginx
 
 # ---- Envoy: :18084 -> talaan, ext_authz (login only: the group shows in X-Talaan-Group-Dns) ----
 cat > "$WORK/envoy.yaml" <<'EOF2'
@@ -187,7 +188,7 @@ static_resources:
 EOF2
 chmod 644 "$WORK/envoy.yaml"
 docker run -d --name "$TAG-envoy" --network "$NET" -p 127.0.0.1:18084:10000 \
-  -v "$WORK/envoy.yaml:/etc/envoy/envoy.yaml:ro" docker.io/envoyproxy/envoy:v1.33-latest >/dev/null || die envoy
+  -v "$WORK/envoy.yaml:/etc/envoy/envoy.yaml:ro" docker.io/envoyproxy/envoy:v1.33.2@sha256:e2baf0b155d0f54881b54621fdd997e3ec81dc6454f299d4e590afe18256a176 >/dev/null || die envoy
 
 for p in 18081 18082 18083 18084; do
   for _ in $(seq 60); do [ "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$p/")" != 000 ] && break; sleep 1; done

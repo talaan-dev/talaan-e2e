@@ -12,6 +12,7 @@ All notable changes to this project are documented here. The format follows
   a good login (the app sees `X-Talaan-User`), a wrong password, a user outside the group (policy by DN), and must
   change at next login (403 with `X-Talaan-Reason`, or a 303 with `[gateway] change_password_url` or nginx's
   documented mapping). Envoy checks login only, as documented, and passes `X-Talaan-Group-Dns` to the app.
+  The gateway images (Traefik v3.3.6, nginx 1.27.5, Envoy v1.33.2, traefik/whoami v1.10.3) are pinned by digest.
 - `hosts/oid-cleanup-test.sh` and the `oid-cleanup` workflow: the 0.6.0 upgrade notes' cleanup of values written
   under the protected attributes' numeric OIDs (security review LOW-5, rated MEDIUM). Plant, find and delete with
   ldap-utils on v0.5.3, then the same data under main built with talaan-core's fix: `2.5.4.35` is hidden, the
