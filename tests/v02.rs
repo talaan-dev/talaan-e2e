@@ -977,12 +977,11 @@ async fn webhook_receivers_are_independent() {
         ];
     })
     .await;
-    // Bootstrap already produced events; drain them, then make one change and time it.
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    while rx.try_recv().is_ok() {}
+    // Bootstrap already produced events: the loop below skips anything that isn't hal's.
     let t = Instant::now();
     srv.directory.add(&admin(), person("hal")).unwrap();
-    let got = tokio::time::timeout(Duration::from_secs(2), async {
+    // A hang guard only: the timing assertion is the one below.
+    let got = tokio::time::timeout(Duration::from_secs(10), async {
         loop {
             let req = rx.recv().await.unwrap();
             if req.contains("uid=hal") {
@@ -992,9 +991,12 @@ async fn webhook_receivers_are_independent() {
     })
     .await
     .expect("the live receiver got the event while the dead one was retrying");
+    // Independent queues: had the live receiver waited behind the dead one, it would have waited at
+    // least the dead one's first retry backoff (talaan-webhook: 2 s before attempt 2). Comparing
+    // with that, not with a fixed 1 s, keeps the test meaningful on a slow runner (talaan-e2e#11).
     assert!(
-        t.elapsed() < Duration::from_secs(1),
-        "took {:?}",
+        t.elapsed() < Duration::from_secs(2),
+        "took {:?}: as long as the dead receiver's first retry backoff",
         t.elapsed()
     );
     assert!(
