@@ -70,8 +70,10 @@ watch_terms() { # seconds -> max term and the set of leaders seen on all members
   local end=$(( $(date +%s) + $1 )) maxt=0 leaders=""
   while [ "$(date +%s)" -lt "$end" ]; do
     for i in 1 2 3; do
-      s=$(st "$i"); t=$(jq -r '.term // 0' <<<"$s" 2>/dev/null); l=$(jq -r '.leader // "none"' <<<"$s" 2>/dev/null)
+      s=$(st "$i"); [ -n "$s" ] || continue   # a sample that timed out (a delayed or cut-off member) says nothing
+      t=$(jq -r '.term // empty' <<<"$s" 2>/dev/null); l=$(jq -r '.leader // empty' <<<"$s" 2>/dev/null)
       [ -n "$t" ] && [ "$t" -gt "$maxt" ] 2>/dev/null && maxt=$t
+      [ -n "$l" ] || continue
       case " $leaders " in *" $l "*) ;; *) leaders="$leaders $l";; esac
     done
     sleep 0.5
@@ -79,7 +81,9 @@ watch_terms() { # seconds -> max term and the set of leaders seen on all members
   echo "$maxt|${leaders# }"
 }
 lines_about() { docker logs --since "$1" "$TAG-t$L" 2>&1 | grep -c "t$F:7946"; }
-agree() { for _ in $(seq 60); do a=$(count 1); b=$(count 2); c=$(count 3); [ "$a" = "$b" ] && [ "$b" = "$c" ] && [ "$a" -gt 0 ] && { echo "$a"; return 0; }; sleep 1; done; echo "$a/$b/$c"; return 1; }
+# agree WANT: the three members hold exactly WANT test entries (polled up to 60 s).
+agree() { for _ in $(seq 60); do a=$(count 1); b=$(count 2); c=$(count 3); [ "$a" = "$1" ] && [ "$b" = "$1" ] && [ "$c" = "$1" ] && { echo "$a"; return 0; }; sleep 1; done; echo "$a/$b/$c of $1"; return 1; }
+errors() { grep -c '^ldap_add:' "$WORK/$1.out" 2>/dev/null || true; }
 netctl() { docker run --rm --net "container:$TAG-t$F" --cap-add NET_ADMIN netctl sh -c "$1"; }
 
 # ---- slow follower ----
@@ -91,7 +95,8 @@ netctl "tc qdisc del dev eth0 root" || true
 note "## Follower $F delayed ${DELAY} ms: $N writes in $(echo "$s1 - $s0" | bc | cut -c1-5) s; leader log lines about t$F: $(lines_about "$t0")"
 [ "${r%%|*}" = "$T0" ] && ok "slow: term stayed $T0" || bad "slow: term moved to ${r%%|*}"
 [ "${r#*|}" = "$L" ] && ok "slow: leader stayed $L" || bad "slow: leaders seen: ${r#*|}"
-n=$(agree) && ok "slow: members agree ($n entries)" || bad "slow: members disagree ($n)"
+note "- ldapadd errors during the slow phase: $(errors s)"
+n=$(agree "$N") && ok "slow: every write landed on every member ($n entries)" || bad "slow: writes missing or members disagree ($n)"
 
 # ---- black-holed follower ----
 netctl "iptables -A INPUT -j DROP && iptables -A OUTPUT -j DROP" || die "iptables"
@@ -106,5 +111,6 @@ case " ${r#*|} " in *" $L "*) ok "black: leader $L kept leading";; *) bad "black
 sleep 3
 T1=$(st "$L" | jq -r .term); L1=$(st "$L" | jq -r .leader)
 [ "$L1" = "$L" ] && [ "$T1" = "$T0" ] && ok "black: after reconnecting, leader $L and term $T0 unchanged" || bad "black: after reconnecting: leader $L1 term $T1 (was $L, $T0)"
-n=$(agree) && ok "black: the follower caught up ($n entries on every member)" || bad "black: members disagree ($n)"
+note "- ldapadd errors during the black-hole phase: $(errors b)"
+n=$(agree $((2 * N))) && ok "black: every write landed and the follower caught up ($n entries on every member)" || bad "black: writes missing or members disagree ($n)"
 [ "$fails" = 0 ] && note "ALL PASSED" || { note "$fails FAILED"; exit 1; }
