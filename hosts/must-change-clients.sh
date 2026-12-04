@@ -190,6 +190,13 @@ client_log() { # container
   echo "|---|---|---|---|---|"
   for c in sssd sssd-anon nslcd; do probe "$TAG-$c" "$PW_RESET"; done
   echo
+  echo "## 1b. One PAM handle (authenticate, then acct_mgmt, as login and sshd do) while \`pwdReset: TRUE\`"
+  echo
+  echo "| client | PAM authenticate + acct_mgmt |"
+  echo "|---|---|"
+  for c in sssd sssd-anon nslcd; do oneshot "$TAG-$c" "$PW_RESET"; done
+  echo
+  echo
   for c in sssd sssd-anon nslcd; do
     echo "<details><summary>$c log</summary>"; echo; echo '```'; client_log "$TAG-$c"; echo '```'; echo "</details>"; echo
   done
@@ -198,12 +205,6 @@ client_log() { # container
 # rita changes her own password (Password Modify with the current one): this clears pwdReset.
 CHANGE=$(d "$TAG-tools" ldappasswd -x -H ldap://talaan:3389 -D "$RITA" -w "$PW_RESET" -a "$PW_RESET" -s "$PW_OWN" 2>&1; echo "exit $?")
 {
-  echo "## 1b. One PAM handle (authenticate, then acct_mgmt, as login and sshd do) while \`pwdReset: TRUE\`"
-  echo
-  echo "| client | PAM authenticate + acct_mgmt |"
-  echo "|---|---|"
-  for c in sssd sssd-anon nslcd; do oneshot "$TAG-$c" "$PW_RESET"; done
-  echo
   echo "## 2. Right after rita changed her password (no restart, no cache flush)"
   echo
   echo "The change (\`ldappasswd -a <reset> -s <new>\` as rita): \`$(echo "$CHANGE" | tr '\n' ' ')\`"
@@ -211,7 +212,12 @@ CHANGE=$(d "$TAG-tools" ldappasswd -x -H ldap://talaan:3389 -D "$RITA" -w "$PW_R
   echo "| client | getent passwd rita | id rita | PAM authenticate | PAM acct_mgmt |"
   echo "|---|---|---|---|---|"
   for c in sssd sssd-anon nslcd; do probe "$TAG-$c" "$PW_OWN"; done
-  for c in sssd sssd-anon nslcd; do oneshot "$TAG-$c" "$PW_OWN" >/dev/null; done
+  echo
+  echo "One PAM handle (authenticate, then acct_mgmt):"
+  echo
+  echo "| client | PAM authenticate + acct_mgmt |"
+  echo "|---|---|"
+  for c in sssd sssd-anon nslcd; do oneshot "$TAG-$c" "$PW_OWN"; done
   echo
   echo "## Configs"
   echo
