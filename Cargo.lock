@@ -2371,7 +2371,6 @@ dependencies = [
 [[package]]
 name = "talaan"
 version = "0.3.0"
-source = "git+https://github.com/talaan-dev/talaan?tag=v0.3.0#30340a72176361e431533af55e0bb8bb9e39606f"
 dependencies = [
  "axum",
  "clap",
@@ -2401,7 +2400,6 @@ dependencies = [
 [[package]]
 name = "talaan-api"
 version = "0.3.0"
-source = "git+https://github.com/talaan-dev/talaan-api?tag=v0.3.0#2256507660e5834c786ae21ad772c1cd57756f8e"
 dependencies = [
  "axum",
  "serde_json",
@@ -2413,7 +2411,6 @@ dependencies = [
 [[package]]
 name = "talaan-core"
 version = "0.3.0"
-source = "git+https://github.com/talaan-dev/talaan-core?tag=v0.3.0#60301e20cdf2bd27fb188c36607aa42be747b3f1"
 dependencies = [
  "argon2",
  "base64 0.23.1",
@@ -2445,7 +2442,6 @@ dependencies = [
 [[package]]
 name = "talaan-gateway"
 version = "0.3.0"
-source = "git+https://github.com/talaan-dev/talaan-gateway?tag=v0.3.0#6fd45c18d1ff7f461e935e587dbcb42af66c3b2c"
 dependencies = [
  "axum",
  "sha2 0.11.2",
@@ -2457,7 +2453,6 @@ dependencies = [
 [[package]]
 name = "talaan-ldap"
 version = "0.3.0"
-source = "git+https://github.com/talaan-dev/talaan-ldap?tag=v0.3.0#d56d6e797c09833e45f9415919c779fa988f9e9e"
 dependencies = [
  "base64 0.23.1",
  "futures",
@@ -2473,7 +2468,6 @@ dependencies = [
 [[package]]
 name = "talaan-metrics"
 version = "0.3.0"
-source = "git+https://github.com/talaan-dev/talaan-metrics?tag=v0.3.0#5990a2309cb29ef72f5bc586377365197d8c6f1b"
 dependencies = [
  "prometheus-client",
  "talaan-core",
@@ -2482,7 +2476,6 @@ dependencies = [
 [[package]]
 name = "talaan-otel"
 version = "0.3.0"
-source = "git+https://github.com/talaan-dev/talaan-otel?tag=v0.3.0#8715da77a291ee6ef99a4a04ab0d23c85df005a9"
 dependencies = [
  "opentelemetry",
  "opentelemetry-otlp",
@@ -2512,7 +2505,6 @@ dependencies = [
 [[package]]
 name = "talaan-replica"
 version = "0.3.0"
-source = "git+https://github.com/talaan-dev/talaan-replica?tag=v0.3.0#154d03eb969f49298f39c5adee68aee3f8dc681b"
 dependencies = [
  "reqwest",
  "serde_json",
@@ -2524,7 +2516,6 @@ dependencies = [
 [[package]]
 name = "talaan-scim"
 version = "0.3.0"
-source = "git+https://github.com/talaan-dev/talaan-scim?tag=v0.3.0#a33b924c8ba6db307910e094d95ddbb003067529"
 dependencies = [
  "axum",
  "serde_json",
@@ -2536,7 +2527,6 @@ dependencies = [
 [[package]]
 name = "talaan-store-redb"
 version = "0.3.0"
-source = "git+https://github.com/talaan-dev/talaan-store-redb?tag=v0.3.0#314d1922cf63735157b0f6f783ca0e9505c105b5"
 dependencies = [
  "redb",
  "serde",
@@ -2547,7 +2537,6 @@ dependencies = [
 [[package]]
 name = "talaan-webhook"
 version = "0.3.0"
-source = "git+https://github.com/talaan-dev/talaan-webhook?tag=v0.3.0#27828cc662c704c43a03771c1eff8763fb7680af"
 dependencies = [
  "hex",
  "hmac",
@@ -3371,3 +3360,7 @@ name = "zmij"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
+
+[[patch.unused]]
+name = "talaan-raft"
+version = "0.4.0"
