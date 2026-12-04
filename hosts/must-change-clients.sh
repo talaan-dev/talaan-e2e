@@ -158,6 +158,12 @@ probe() { # container password
   printf '| %s | `%s` | `%s` | `%s` | `%s` |\n' "${c#"$TAG"-}" "$g" "$i" "$a" "$m"
   printf '%s|%s|%s|%s\n' "${c#"$TAG"-}" "$pw" "$a" "$m" >> "$WORK/probes"
 }
+oneshot() { # container password: one PAM handle, authenticate then acct_mgmt (as login and sshd)
+  local c=$1 pw=$2 o
+  o=$(printf '%s\n' "$pw" | d "$c" pamtester -v talaan-test rita authenticate acct_mgmt 2>&1); o="exit $? | $(tr '\n' ' ' <<<"$o")"
+  printf '| %s | `%s` |\n' "${c#"$TAG"-}" "$o"
+  printf '%s|%s|%s\n' "${c#"$TAG"-}" "$pw" "$o" >> "$WORK/oneshot"
+}
 client_log() { # container
   case $1 in
     *nslcd) d "$1" sh -c 'grep -iE "rita|err|53|unwilling|change your password" /var/log/nslcd.log | tail -12' ;;
@@ -192,6 +198,12 @@ client_log() { # container
 # rita changes her own password (Password Modify with the current one): this clears pwdReset.
 CHANGE=$(d "$TAG-tools" ldappasswd -x -H ldap://talaan:3389 -D "$RITA" -w "$PW_RESET" -a "$PW_RESET" -s "$PW_OWN" 2>&1; echo "exit $?")
 {
+  echo "## 1b. One PAM handle (authenticate, then acct_mgmt, as login and sshd do) while \`pwdReset: TRUE\`"
+  echo
+  echo "| client | PAM authenticate + acct_mgmt |"
+  echo "|---|---|"
+  for c in sssd sssd-anon nslcd; do oneshot "$TAG-$c" "$PW_RESET"; done
+  echo
   echo "## 2. Right after rita changed her password (no restart, no cache flush)"
   echo
   echo "The change (\`ldappasswd -a <reset> -s <new>\` as rita): \`$(echo "$CHANGE" | tr '\n' ' ')\`"
@@ -199,6 +211,7 @@ CHANGE=$(d "$TAG-tools" ldappasswd -x -H ldap://talaan:3389 -D "$RITA" -w "$PW_R
   echo "| client | getent passwd rita | id rita | PAM authenticate | PAM acct_mgmt |"
   echo "|---|---|---|---|---|"
   for c in sssd sssd-anon nslcd; do probe "$TAG-$c" "$PW_OWN"; done
+  for c in sssd sssd-anon nslcd; do oneshot "$TAG-$c" "$PW_OWN" >/dev/null; done
   echo
   echo "## Configs"
   echo
@@ -210,7 +223,7 @@ for c in sssd sssd-anon nslcd; do
 done
 
 # Password Policy control (talaan-ldap #11): with EXPECT_PPOLICY=true, SSSD must force the change
-# while pwdReset is TRUE (PAM says so and its log shows the reset), and log in after the change.
+# while pwdReset is TRUE (one PAM handle reports it, and the log shows the reset), and log in after the change.
 # Only the sssd bind-DN client is asserted (see below); nslcd and sssd-anon rows stay a report.
 if [ "${EXPECT_PPOLICY:-}" = true ]; then
   verdict=0
@@ -223,16 +236,14 @@ if [ "${EXPECT_PPOLICY:-}" = true ]; then
     echo
   } >> "$OUT/report.md"
   # sssd-anon is not asserted: anonymous lookups do not see rita here, so it never binds as her.
-  for c in sssd; do
-    line=$(grep "^$c|$PW_RESET|" "$WORK/probes" 2>/dev/null)
-    case "$line" in *"no longer valid; new one required"*) hit=0 ;; *) hit=1 ;; esac
-    check "$c, pwdReset TRUE: PAM reports PAM_NEW_AUTHTOK_REQD (\"Authentication token is no longer valid; new one required\")" "$hit" >> "$OUT/report.md"
-    d "$TAG-$c" sh -c 'grep -q "Password was reset. User must set a new password." /var/log/sssd/sssd_talaan.log' >/dev/null 2>&1
-    check "$c, pwdReset TRUE: SSSD log \"Password was reset. User must set a new password.\"" "$?" >> "$OUT/report.md"
-    line=$(grep "^$c|$PW_OWN|" "$WORK/probes" 2>/dev/null)
-    case "$line" in "$c|$PW_OWN|exit 0 |"*) ok=0 ;; *) ok=1 ;; esac
-    check "$c, after the change: PAM authenticate exits 0" "$ok" >> "$OUT/report.md"
-  done
+  line=$(grep "^sssd|$PW_RESET|" "$WORK/oneshot" 2>/dev/null)
+  case "$line" in "sssd|$PW_RESET|exit 0 |"*) hit=1 ;; *"no longer valid; new one required"*) hit=0 ;; *) hit=1 ;; esac
+  check "sssd, pwdReset TRUE, one PAM handle: authenticate or acct_mgmt reports PAM_NEW_AUTHTOK_REQD (\"Authentication token is no longer valid; new one required\")" "$hit" >> "$OUT/report.md"
+  d "$TAG-sssd" sh -c 'grep -q "Password was reset. User must set a new password." /var/log/sssd/sssd_talaan.log' >/dev/null 2>&1
+  check "sssd, pwdReset TRUE: SSSD log \"Password was reset. User must set a new password.\"" "$?" >> "$OUT/report.md"
+  line=$(grep "^sssd|$PW_OWN|" "$WORK/oneshot" 2>/dev/null)
+  case "$line" in "sssd|$PW_OWN|exit 0 |"*) ok=0 ;; *) ok=1 ;; esac
+  check "sssd, after the change, one PAM handle: authenticate and acct_mgmt exit 0" "$ok" >> "$OUT/report.md"
   echo >> "$OUT/report.md"
   echo "Verdict: $([ $verdict = 0 ] && echo PASS || echo FAIL)" >> "$OUT/report.md"
   cat "$OUT/report.md" | tail -20
