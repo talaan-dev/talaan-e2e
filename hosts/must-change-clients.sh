@@ -8,6 +8,7 @@
 #   EXTRA_TOML: appended to talaan.toml (default: nothing; 0.6.0 enforces by default)
 #   OUT: directory for the report (report.md) and the logs (default: ./must-change-out)
 #   DOCKER: docker or podman (default: docker)
+#   EXPECT_PPOLICY: true: a build with the Password Policy bind control; SSSD must force the change (asserted)
 # Everything (network, containers) is removed at the end, pass or fail.
 set -uo pipefail
 IMAGE=${IMAGE:-talaan:local}
@@ -110,7 +111,7 @@ services = nss, pam
 domains = talaan
 
 [domain/talaan]
-debug_level = 6
+debug_level = 9
 id_provider = ldap
 auth_provider = ldap
 ldap_uri = ldap://talaan:3389
@@ -154,11 +155,12 @@ probe() { # container password
   a=$(printf '%s\n' "$pw" | d "$c" pamtester -v talaan-test rita authenticate 2>&1); a="exit $? | $(tr '\n' ' ' <<<"$a")"
   m=$(d "$c" pamtester -v talaan-test rita acct_mgmt 2>&1); m="exit $? | $(tr '\n' ' ' <<<"$m")"
   printf '| %s | `%s` | `%s` | `%s` | `%s` |\n' "${c#"$TAG"-}" "$g" "$i" "$a" "$m"
+  printf '%s|%s|%s|%s\n' "${c#"$TAG"-}" "$pw" "$a" "$m" >> "$WORK/probes"
 }
 client_log() { # container
   case $1 in
     *nslcd) d "$1" sh -c 'grep -iE "rita|err|53|unwilling|change your password" /var/log/nslcd.log | tail -12' ;;
-    *) d "$1" sh -c 'grep -hiE "rita|unwilling|53|change your password|pam_" /var/log/sssd/sssd_talaan.log /var/log/sssd/sssd_pam.log 2>/dev/null | tail -12' ;;
+    *) d "$1" sh -c 'grep -hiE "rita|unwilling|53|change your password|pam_|password|polic|control" /var/log/sssd/sssd_talaan.log /var/log/sssd/sssd_pam.log 2>/dev/null | tail -40' ;;
   esac
 }
 
@@ -203,4 +205,33 @@ CHANGE=$(d "$TAG-tools" ldappasswd -x -H ldap://talaan:3389 -D "$RITA" -w "$PW_R
 for c in sssd sssd-anon nslcd; do
   d "$TAG-$c" sh -c 'cat /var/log/sssd/*.log /var/log/nslcd.log 2>/dev/null' | sed "s/$ADMIN_PW/<admin password>/g" > "$OUT/$c.log"
 done
+
+# Password Policy control (talaan-ldap #11): with EXPECT_PPOLICY=true, SSSD must force the change
+# while pwdReset is TRUE (PAM says so and its log shows the reset), and log in after the change.
+# Only SSSD is asserted: nslcd has no support for the control, so its rows stay a report.
+if [ "${EXPECT_PPOLICY:-}" = true ]; then
+  verdict=0
+  check() { # label, ok (0/1)
+    if [ "$2" = 0 ]; then echo "- PASS: $1"; else echo "- FAIL: $1"; verdict=1; fi
+  }
+  {
+    echo
+    echo "## 3. Password Policy control: assertions (EXPECT_PPOLICY=true)"
+    echo
+  } >> "$OUT/report.md"
+  for c in sssd sssd-anon; do
+    line=$(grep "^$c|$PW_RESET|" "$WORK/probes" 2>/dev/null)
+    case "$line" in *"no longer valid; new one required"*) hit=0 ;; *) hit=1 ;; esac
+    check "$c, pwdReset TRUE: PAM reports PAM_NEW_AUTHTOK_REQD (\"Authentication token is no longer valid; new one required\")" "$hit" >> "$OUT/report.md"
+    d "$TAG-$c" sh -c 'grep -q "Password was reset. User must set a new password." /var/log/sssd/sssd_talaan.log' >/dev/null 2>&1
+    check "$c, pwdReset TRUE: SSSD log \"Password was reset. User must set a new password.\"" "$?" >> "$OUT/report.md"
+    line=$(grep "^$c|$PW_OWN|" "$WORK/probes" 2>/dev/null)
+    case "$line" in "$c|$PW_OWN|exit 0 |"*) ok=0 ;; *) ok=1 ;; esac
+    check "$c, after the change: PAM authenticate exits 0" "$ok" >> "$OUT/report.md"
+  done
+  echo >> "$OUT/report.md"
+  echo "Verdict: $([ $verdict = 0 ] && echo PASS || echo FAIL)" >> "$OUT/report.md"
+  cat "$OUT/report.md" | tail -20
+  exit $verdict
+fi
 cat "$OUT/report.md"

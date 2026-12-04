@@ -22,6 +22,10 @@ on:
         description: "Appended to talaan.toml (0.6.0 enforces by default: nothing needed)"
         required: false
         default: ""
+      expect_ppolicy:
+        description: "true: the talaan build has the Password Policy bind control (talaan-ldap #11); assert SSSD forces the change while pwdReset is TRUE. false: report only"
+        required: false
+        default: "false"
 permissions:
   contents: read
 jobs:
@@ -47,12 +51,16 @@ jobs:
         env:
           IMAGE: ${{ inputs.image != '' && inputs.image || 'talaan:local' }}
           EXTRA_TOML_IN: ${{ inputs.extra_toml }}
+          EXPECT_PPOLICY: ${{ inputs.expect_ppolicy }}
           OUT: must-change-out
         run: |
           # The input carries "\n" literally; the script wants real newlines.
           export EXTRA_TOML="$(printf '%b' "$EXTRA_TOML_IN")"
-          bash hosts/must-change-clients.sh
+          # Keep the report in the job summary even when the script fails its assertions.
+          status=0
+          bash hosts/must-change-clients.sh || status=$?
           cat must-change-out/report.md >> "$GITHUB_STEP_SUMMARY"
+          exit $status
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
