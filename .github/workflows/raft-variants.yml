@@ -5,6 +5,7 @@ on:
   pull_request:
     paths:
       - hosts/raft-variants-compare.sh
+      - hosts/raft-slow-follower-test.sh
       - .github/workflows/raft-variants.yml
   workflow_dispatch:
 permissions:
@@ -47,6 +48,18 @@ jobs:
         run: |
           bash hosts/raft-variants-compare.sh
           cat raft-variants-out/report.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Slow and black-holed follower, per variant
+        run: |
+          sudo apt-get install -y -qq jq >/dev/null
+          echo "## Slow and black-holed follower" >> "$GITHUB_STEP_SUMMARY"
+          rc=0
+          for v in base A B A+B; do
+            img="talaan:raft-$(echo "$v" | tr 'A-Z+' 'a-z\0' | tr -d '\0')"
+            echo "### $v" >> "$GITHUB_STEP_SUMMARY"
+            IMAGE="$img" OUT="raft-variants-out/follower-$v" bash hosts/raft-slow-follower-test.sh || rc=1
+            cat "raft-variants-out/follower-$v/report.md" >> "$GITHUB_STEP_SUMMARY"
+          done
+          exit "$rc"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
