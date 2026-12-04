@@ -101,6 +101,7 @@ EOF
 )
 # The server side, as a baseline: rita binds, but a search as rita is refused (53) while marked.
 SERVER_BIND=$(d "$TAG-tools" ldapwhoami -x -H ldap://talaan:3389 -D "$RITA" -w "$PW_RESET" 2>&1; echo "exit $?")
+SERVER_PPOLICY=$(d "$TAG-tools" ldapwhoami -x -e ppolicy -H ldap://talaan:3389 -D "$RITA" -w "$PW_RESET" 2>&1; echo "exit $?")
 SERVER_SEARCH=$(d "$TAG-tools" ldapsearch -x -LLL -H ldap://talaan:3389 -D "$RITA" -w "$PW_RESET" -b "ou=people,$SUFFIX" '(uid=rita)' dn 2>&1; echo "exit $?")
 
 # ---- SSSD: lookups as the admin (ldap_default_bind_dn), and anonymous lookups ----
@@ -133,7 +134,7 @@ setup_sssd() { # container bind-dn
   sssd_conf "$2" | d "$1" sh -c 'cat > /etc/sssd/sssd.conf && chmod 600 /etc/sssd/sssd.conf'
   d "$1" sh -c "sed -i 's/^passwd:.*/passwd: files sss/; s/^group:.*/group: files sss/' /etc/nsswitch.conf
     printf 'auth required pam_sss.so\naccount required pam_sss.so\npassword required pam_sss.so\n' > /etc/pam.d/talaan-test
-    sssd -D" || fail "sssd setup in $1"
+    sssd -D --logger=files" || fail "sssd setup in $1"
 }
 setup_sssd "$TAG-sssd" "$ADMIN"
 setup_sssd "$TAG-sssd-anon" ""
@@ -175,6 +176,8 @@ client_log() { # container
   echo
   echo "Server baseline while \`pwdReset: TRUE\`: rita's bind: \`$(echo "$SERVER_BIND" | tr '\n' ' ')\`; a search as rita: \`$(echo "$SERVER_SEARCH" | tr '\n' ' ')\`"
   echo
+  echo "Server, bind with the ppolicy request control while \`pwdReset: TRUE\`: \`$(echo "$SERVER_PPOLICY" | tr '\n' ' ')\`"
+  echo
   echo "## 1. While \`pwdReset: TRUE\` (rita logs in with the password the admin set)"
   echo
   echo "| client | getent passwd rita | id rita | PAM authenticate | PAM acct_mgmt |"
@@ -208,7 +211,7 @@ done
 
 # Password Policy control (talaan-ldap #11): with EXPECT_PPOLICY=true, SSSD must force the change
 # while pwdReset is TRUE (PAM says so and its log shows the reset), and log in after the change.
-# Only SSSD is asserted: nslcd has no support for the control, so its rows stay a report.
+# Only the sssd bind-DN client is asserted (see below); nslcd and sssd-anon rows stay a report.
 if [ "${EXPECT_PPOLICY:-}" = true ]; then
   verdict=0
   check() { # label, ok (0/1)
@@ -219,7 +222,8 @@ if [ "${EXPECT_PPOLICY:-}" = true ]; then
     echo "## 3. Password Policy control: assertions (EXPECT_PPOLICY=true)"
     echo
   } >> "$OUT/report.md"
-  for c in sssd sssd-anon; do
+  # sssd-anon is not asserted: anonymous lookups do not see rita here, so it never binds as her.
+  for c in sssd; do
     line=$(grep "^$c|$PW_RESET|" "$WORK/probes" 2>/dev/null)
     case "$line" in *"no longer valid; new one required"*) hit=0 ;; *) hit=1 ;; esac
     check "$c, pwdReset TRUE: PAM reports PAM_NEW_AUTHTOK_REQD (\"Authentication token is no longer valid; new one required\")" "$hit" >> "$OUT/report.md"
