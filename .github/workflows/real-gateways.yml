@@ -9,8 +9,11 @@ on:
   workflow_dispatch:
     inputs:
       talaan_ref:
-        description: "talaan branch, tag or SHA to build"
+        description: "talaan branch, tag or SHA to build (when no image is given)"
         default: "main"
+      image:
+        description: "a released Talaan image to test instead, e.g. ghcr.io/talaan-dev/talaan:0.6.1@sha256:… (empty: build talaan_ref)"
+        default: ""
 permissions:
   contents: read
 jobs:
@@ -21,19 +24,28 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Tools
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ldap-utils
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: inputs.image == ''
         with:
           repository: talaan-dev/talaan
           ref: ${{ inputs.talaan_ref || 'main' }}
           path: talaan-src
           persist-credentials: false
       - name: Build Talaan (LDAP + gateway)
+        if: inputs.image == ''
+        run: docker build -q --build-arg FEATURES=gateway -t talaan:gw talaan-src
+      - name: Pull the released image
+        if: inputs.image != ''
+        env:
+          RELEASED: ${{ inputs.image }}
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq ldap-utils
-          docker build -q --build-arg FEATURES=gateway -t talaan:gw talaan-src
+          docker pull -q "$RELEASED"
+          echo "Testing the released image $RELEASED" >> "$GITHUB_STEP_SUMMARY"
       - name: Run the gateways
         env:
-          IMAGE: talaan:gw
+          IMAGE: ${{ inputs.image != '' && inputs.image || 'talaan:gw' }}
           OUT: real-gateways-out
         run: |
           rc=0

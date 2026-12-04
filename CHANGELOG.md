@@ -7,6 +7,8 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- `real-gateways` and `oid-cleanup` take a released image (`image`, `new_image` dispatch inputs, e.g.
+  `ghcr.io/talaan-dev/talaan:0.6.1@sha256:…`) instead of building, to verify exactly what was released.
 - `hosts/raft-variants-compare.sh` and the `raft-variants` workflow: talaan main built with several talaan-raft
   revisions (dispatch inputs; defaults: the 0.6.1 study), compared on one runner, interleaved over rounds
   (throughput, member agreement, timeout lines). A pull request runs one round.
