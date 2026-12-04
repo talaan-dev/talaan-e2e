@@ -12,7 +12,8 @@ All notable changes to this project are documented here. The format follows
   (throughput, member agreement, timeout lines). A pull request runs one round.
 - `hosts/raft-slow-follower-test.sh`: a follower delayed with netem (default 150 ms) and then black-holed must not
   move the leader or the term, every write must land on every member, and the leader's retries against it are
-  reported per second. Used for the 0.6.1 append-timeout study: no change in 0.6.1, a 400 ms append timeout is planned for 0.7.0.
+  reported per second. Used for the 0.6.1 append-timeout study: no change in 0.6.1, a 400 ms append timeout is
+  planned for 0.7.0.
 - `hosts/raft-throughput-test.sh` and the `raft-throughput` workflow: Raft write throughput on the runner's local
   disk (three members in containers, LDAP writes sequential through a follower and the leader, and in parallel),
   whether the members agree, and their timeout log lines. On GitHub's runners it varies between runs: 82-214
