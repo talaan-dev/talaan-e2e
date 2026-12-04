@@ -79,7 +79,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 - Two flaky tests (talaan-e2e#11). The cluster test picks its ports with the probe listeners held open (no
-  duplicates) and starts again on fresh ports if one was taken before the server bound it.
+  duplicates) and starts again on fresh ports, with a fresh cluster secret, if one was taken before the server bound
+  it.
   `webhook_receivers_are_independent` drops its fixed 300 ms drain and asserts against the dead receiver's first
   retry backoff (2 s) instead of a fixed 1 s; its 10 s timeout only guards against a hang. The new `flaky-check`
   workflow runs both 30 times when either file changes.

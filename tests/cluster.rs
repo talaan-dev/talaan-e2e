@@ -42,17 +42,20 @@ async fn until<T>(what: &str, mut f: impl AsyncFnMut() -> Option<T>) -> T {
 /// Three members on fresh ports. A cluster's members must know each other's addresses before any
 /// starts, so the ports can't come from binding :0. If a port was taken between picking and
 /// binding (talaan-e2e#11), try again with new ones; a partial attempt's members keep running on
-/// their own ports and data directories, apart from the new cluster.
+/// their own ports and data directories, apart from the new cluster. Each attempt has its own
+/// cluster secret: if a stale member's peer port is handed out again, its Raft traffic is refused.
 async fn start_cluster() -> (
     Vec<(u16, u16)>,
+    String,
     Vec<server::Running>,
     Vec<tempfile::TempDir>,
 ) {
     for attempt in 1..=3 {
         let p = free_ports(6);
         let ports: Vec<(u16, u16)> = (0..3).map(|i| (p[2 * i], p[2 * i + 1])).collect();
-        match try_start(&ports).await {
-            Ok((running, dirs)) => return (ports, running, dirs),
+        let secret = format!("{SECRET}-{attempt}");
+        match try_start(&ports, &secret).await {
+            Ok((running, dirs)) => return (ports, secret, running, dirs),
             Err(e) if e.contains("in use") && attempt < 3 => {
                 eprintln!("attempt {attempt}: a port was taken meanwhile ({e}); retrying");
             }
@@ -64,6 +67,7 @@ async fn start_cluster() -> (
 
 async fn try_start(
     ports: &[(u16, u16)],
+    secret: &str,
 ) -> Result<(Vec<server::Running>, Vec<tempfile::TempDir>), String> {
     let members: BTreeMap<String, ClusterMember> = ports
         .iter()
@@ -94,7 +98,7 @@ async fn try_start(
         cfg.security.account_lockout_failures = 3;
         cfg.cluster = Some(ClusterConfig {
             id: Some(i as u64 + 1),
-            secret: Some(SECRET.into()),
+            secret: Some(secret.into()),
             secret_file: None,
             snapshot_every: None,
             join: false,
@@ -108,7 +112,7 @@ async fn try_start(
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_cluster_forms_refers_writes_to_the_leader_and_locks_everywhere() {
-    let (ports, running, _dirs) = start_cluster().await;
+    let (ports, secret, running, _dirs) = start_cluster().await;
     let http = reqwest::Client::new();
     let url = |i: usize| format!("http://127.0.0.1:{}", ports[i].0);
 
@@ -116,7 +120,7 @@ async fn a_cluster_forms_refers_writes_to_the_leader_and_locks_everywhere() {
     let leader = until("a leader", async || {
         let r = http
             .get(format!("{}/raft/status", url(0)))
-            .bearer_auth(SECRET)
+            .bearer_auth(&secret)
             .send()
             .await
             .ok()?;
