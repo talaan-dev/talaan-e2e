@@ -50,16 +50,22 @@ note "## Old server"
 start "$OLD_IMAGE"
 printf 'dn: %s\nobjectClass: inetOrgPerson\nuid: ora\ncn: Ora\nsn: O\nuserPassword: Ora-password-1\n' "$ORA" |
   ldapadd -x -H "$H" -D "$ADMIN" -w "$ADMIN_PW" >/dev/null || { echo "seed failed"; exit 1; }
+planted="" refused_ok=0
 for o in $OIDS; do
   if out=$(plant "$o"); then note "- plant $o ($(name "$o")): stored"; planted="${planted:-} $o"
-  else note "- plant $o ($(name "$o")): refused by the old server: $(echo "$out" | tr '\n' ' ' | cut -c1-150)"; fi
+  else echo "$out" | grep -qi 'use the attribute name' && refused_ok=$((refused_ok + 1)); note "- plant $o ($(name "$o")): refused by the old server: $(echo "$out" | tr '\n' ' ' | cut -c1-150)"; fi
 done
 for o in ${planted:-}; do
   if find_oid "$o" | grep -qi "^dn: $ORA"; then ok "old: find ($o=*) lists ora"; else bad "old: find ($o=*) doesn't list ora: $(find_oid "$o" | tr '\n' ' ')"; fi
   if out=$(delete_oid "$o"); then ok "old: delete $o"; else bad "old: delete $o: $out"; fi
   if find_oid "$o" | grep -qi '^dn:'; then bad "old: ($o=*) still lists something after the delete"; else ok "old: find ($o=*) empty after the delete"; fi
 done
-echo "$planted" | grep -q 2.5.4.35 || bad "old: 2.5.4.35 couldn't be planted, so the upgrade half proves nothing"
+if [ -z "$planted" ] && [ "$refused_ok" = "$(echo $OIDS | wc -w)" ]; then
+  # Talaan 0.6.0+ refuses OID-named writes, so the old half has nothing to clean up; the new half still runs.
+  note "- SKIPPED (old half): the old server refused every OID write as 0.6.0+ does; use an old_ref before v0.6.0 to test the cleanup."
+else
+  echo "$planted" | grep -q 2.5.4.35 || bad "old: 2.5.4.35 couldn't be planted, so the upgrade half proves nothing"
+fi
 # Plant again for the upgrade.
 for o in ${planted:-}; do plant "$o" >/dev/null || bad "old: re-plant $o"; done
 docker rm -f "$TAG" >/dev/null

@@ -2,8 +2,8 @@ name: must-change-clients
 # Kyle's check for Talaan 0.6.0: what SSSD and nslcd do with a user whose password must change at
 # the next login. Run by hand; the report lands in the job summary and as an artifact.
 on:
-  # On a PR touching it: built from talaan main after #38 (enforcement
-  # on by default), pinned by SHA.
+  # On a PR touching it: built from talaan main (floating, not pinned: the check follows the
+  # current release line) with the Password Policy control asserted (0.7.0+).
   pull_request:
     paths:
       - hosts/must-change-clients.sh
@@ -17,7 +17,7 @@ on:
       talaan_ref:
         description: "talaan branch, tag or SHA to build when no image is given"
         required: false
-        default: "4b858862c5685c21d5cee9cb644fecb49e0a0568"
+        default: "main"
       extra_toml:
         description: "Appended to talaan.toml (0.6.0 enforces by default: nothing needed)"
         required: false
@@ -25,7 +25,7 @@ on:
       expect_ppolicy:
         description: "true: the talaan build has the Password Policy bind control (talaan-ldap #11); assert SSSD forces the change while pwdReset is TRUE. false: report only"
         required: false
-        default: "false"
+        default: "true"
 permissions:
   contents: read
 jobs:
@@ -41,7 +41,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: talaan-dev/talaan
-          ref: ${{ inputs.talaan_ref || '4b858862c5685c21d5cee9cb644fecb49e0a0568' }}
+          ref: ${{ inputs.talaan_ref || 'main' }}
           path: talaan-src
           persist-credentials: false
       - name: Build the Talaan image
@@ -52,7 +52,7 @@ jobs:
         env:
           IMAGE: ${{ inputs.image != '' && inputs.image || 'talaan:local' }}
           EXTRA_TOML_IN: ${{ inputs.extra_toml }}
-          EXPECT_PPOLICY: ${{ inputs.expect_ppolicy }}
+          EXPECT_PPOLICY: ${{ inputs.expect_ppolicy || 'true' }}
           OUT: must-change-out
         run: |
           # The input carries "\n" literally; the script wants real newlines.
