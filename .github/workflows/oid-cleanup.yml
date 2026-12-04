@@ -17,6 +17,9 @@ on:
       core_ref:
         description: "talaan-core commit patched into the new server (empty: as locked)"
         default: "40ab6078cec9abbc65cda899bc84aa2caea6abfa"
+      new_image:
+        description: "a released Talaan image as the new server, e.g. ghcr.io/talaan-dev/talaan:0.6.1@sha256:… (empty: build new_ref)"
+        default: ""
 permissions:
   contents: read
 jobs:
@@ -34,12 +37,14 @@ jobs:
           path: old-src
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: inputs.new_image == ''
         with:
           repository: talaan-dev/talaan
           ref: ${{ inputs.new_ref || 'main' }}
           path: new-src
           persist-credentials: false
       - name: Patch talaan-core into the new server
+        if: inputs.new_image == ''
         env:
           CORE_REF: ${{ github.event_name == 'workflow_dispatch' && inputs.core_ref || '40ab6078cec9abbc65cda899bc84aa2caea6abfa' }}
         run: |
@@ -50,11 +55,18 @@ jobs:
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq ldap-utils
           docker build -q --build-arg FEATURES=ldaps -t talaan:old old-src
-          docker build -q --build-arg FEATURES=ldaps -t talaan:new new-src
+          if [ -n "$RELEASED" ]; then
+            docker pull -q "$RELEASED"
+            echo "New server: the released image $RELEASED" >> "$GITHUB_STEP_SUMMARY"
+          else
+            docker build -q --build-arg FEATURES=ldaps -t talaan:new new-src
+          fi
+        env:
+          RELEASED: ${{ inputs.new_image }}
       - name: Run the cleanup
         env:
           OLD_IMAGE: talaan:old
-          NEW_IMAGE: talaan:new
+          NEW_IMAGE: ${{ inputs.new_image != '' && inputs.new_image || 'talaan:new' }}
           OUT: oid-cleanup-out
         run: |
           bash hosts/oid-cleanup-test.sh; rc=$?
