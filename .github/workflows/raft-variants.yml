@@ -1,0 +1,80 @@
+name: raft-variants
+# The 0.6.1 append-timeout candidates, measured against each other on one runner: talaan main built with talaan-raft
+# at the baseline and at each candidate revision, then hosts/raft-throughput-test.sh interleaved over several rounds.
+on:
+  pull_request:
+    paths:
+      - hosts/raft-variants-compare.sh
+      - hosts/raft-slow-follower-test.sh
+      - .github/workflows/raft-variants.yml
+  workflow_dispatch:
+    inputs:
+      talaan_ref: { description: "talaan branch, tag or SHA to build", default: "main" }
+      raft_base: { description: "talaan-raft rev: baseline", default: "bb90944de86c465050de6d0c76186f6f53257a9c" }
+      raft_a: { description: "talaan-raft rev: candidate A", default: "5bc7b990507450cbef2806ab05b78abe9f9dac5d" }
+      raft_b: { description: "talaan-raft rev: candidate B", default: "d75d3b683b6b100c00c7e344194311c6fe496aef" }
+      raft_ab: { description: "talaan-raft rev: candidate A+B", default: "8b5b2b2e65f4ff30103de5ddc34a51553ecf74c2" }
+      rounds: { description: "interleaved rounds", default: "3" }
+permissions:
+  contents: read
+env:
+  # talaan-raft revisions (defaults: the 0.6.1 study): baseline (main), A (timeouts aren't Unreachable),
+  # B (400 ms appends), A+B. A pull request runs one round (it takes ~150 min with three); a dispatch runs `rounds`.
+  RAFT_BASE: ${{ inputs.raft_base || 'bb90944de86c465050de6d0c76186f6f53257a9c' }}
+  RAFT_A: ${{ inputs.raft_a || '5bc7b990507450cbef2806ab05b78abe9f9dac5d' }}
+  RAFT_B: ${{ inputs.raft_b || 'd75d3b683b6b100c00c7e344194311c6fe496aef' }}
+  RAFT_AB: ${{ inputs.raft_ab || '8b5b2b2e65f4ff30103de5ddc34a51553ecf74c2' }}
+  ROUNDS: ${{ inputs.rounds || '1' }}
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: talaan-dev/talaan
+          ref: ${{ inputs.talaan_ref || 'main' }}
+          path: talaan-src
+          persist-credentials: false
+      - name: Build one image per talaan-raft revision
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ldap-utils bc
+          {
+            echo "talaan built: $(git -C talaan-src rev-parse HEAD)"
+            echo "talaan-raft: base $RAFT_BASE, A $RAFT_A, B $RAFT_B, A+B $RAFT_AB; rounds $ROUNDS"
+            echo
+          } >> "$GITHUB_STEP_SUMMARY"
+          for v in base a b ab; do
+            var="RAFT_$(echo "$v" | tr a-z A-Z)"; rev="${!var}"
+            rm -rf "src-$v" && cp -r talaan-src "src-$v"
+            printf '\n[patch.crates-io]\ntalaan-raft = { git = "https://github.com/talaan-dev/talaan-raft", rev = "%s" }\n' "$rev" >> "src-$v/Cargo.toml"
+            (cd "src-$v" && cargo update -q -p talaan-raft && grep -A2 'name = "talaan-raft"' Cargo.lock | grep source)
+            docker build -q --build-arg FEATURES=raft -t "talaan:raft-$v" "src-$v"
+          done
+      - name: Compare, interleaved
+        env:
+          VARIANTS: "base=talaan:raft-base A=talaan:raft-a B=talaan:raft-b A+B=talaan:raft-ab"
+          OUT: raft-variants-out
+        run: |
+          bash hosts/raft-variants-compare.sh
+          cat raft-variants-out/report.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Slow and black-holed follower, per variant
+        run: |
+          sudo apt-get install -y -qq jq >/dev/null
+          echo "## Slow and black-holed follower" >> "$GITHUB_STEP_SUMMARY"
+          rc=0
+          for v in base A B A+B; do
+            img="talaan:raft-$(echo "$v" | tr 'A-Z+' 'a-z\0' | tr -d '\0')"
+            echo "### $v" >> "$GITHUB_STEP_SUMMARY"
+            IMAGE="$img" OUT="raft-variants-out/follower-$v" bash hosts/raft-slow-follower-test.sh || rc=1
+            cat "raft-variants-out/follower-$v/report.md" >> "$GITHUB_STEP_SUMMARY"
+          done
+          exit "$rc"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: raft-variants
+          path: raft-variants-out/
