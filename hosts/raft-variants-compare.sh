@@ -13,7 +13,7 @@ for r in $(seq "$ROUNDS"); do
     name=${v%%=*} image=${v#*=} o="$OUT/r$r-$name"
     IMAGE="$image" OUT="$o" bash "$here/raft-throughput-test.sh" > "$o.log" 2>&1; rc=$?
     w=$(grep -E '^\| (sequential|[0-9]+ streams)' "$o/report.md" 2>/dev/null | awk -F'|' '{gsub(/ /,"",$5); printf "%s | ", $5}')
-    t=$(grep -E '^- member [0-9]: [0-9]+ lines' "$o/report.md" 2>/dev/null | awk '{s+=$3} END {print s+0}')
+    t=$(grep -E '^- member [0-9]: [0-9]+ lines' "$o/report.md" 2>/dev/null | awk '{s+=$4} END {print s+0}')
     agree=$([ "$rc" = 0 ] && echo yes || echo "NO (rc $rc)")
     echo "| $r | $name | ${w:-failed | - | - | }$t | $agree |" | tee -a "$OUT/report.md"
   done
