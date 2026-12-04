@@ -46,7 +46,8 @@ jobs:
           persist-credentials: false
       - name: Build the Talaan image
         if: inputs.image == ''
-        run: docker build -q -t talaan:local talaan-src
+        # Not -q: a failed compile must show its cargo errors in the log.
+        run: docker build -t talaan:local talaan-src
       - name: Run the clients
         env:
           IMAGE: ${{ inputs.image != '' && inputs.image || 'talaan:local' }}
