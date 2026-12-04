@@ -17,7 +17,7 @@ on:
       talaan_ref:
         description: "talaan branch, tag or SHA to build when no image is given"
         required: false
-        default: "4b858862c5685c21d5cee9cb644fecb49e0a0568"
+        default: "main"
       extra_toml:
         description: "Appended to talaan.toml (0.6.0 enforces by default: nothing needed)"
         required: false
@@ -25,7 +25,7 @@ on:
       expect_ppolicy:
         description: "true: the talaan build has the Password Policy bind control (talaan-ldap #11); assert SSSD forces the change while pwdReset is TRUE. false: report only"
         required: false
-        default: "false"
+        default: "true"
 permissions:
   contents: read
 jobs:
@@ -41,7 +41,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: talaan-dev/talaan
-          ref: ${{ inputs.talaan_ref || '4b858862c5685c21d5cee9cb644fecb49e0a0568' }}
+          ref: ${{ inputs.talaan_ref || 'main' }}
           path: talaan-src
           persist-credentials: false
       - name: Build the Talaan image
