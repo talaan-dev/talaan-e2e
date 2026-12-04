@@ -78,6 +78,12 @@ All notable changes to this project are documented here. The format follows
 - Cargo.toml version 0.3.0, matching the last tag (Carmen).
 
 ### Fixed
+- Two flaky tests (talaan-e2e#11). The cluster test picks its ports with the probe listeners held open (no
+  duplicates) and starts again on fresh ports, with a fresh cluster secret, if one was taken before the server bound
+  it.
+  `webhook_receivers_are_independent` drops its fixed 300 ms drain and asserts against the dead receiver's first
+  retry backoff (2 s) instead of a fixed 1 s; its 10 s timeout only guards against a hang. The new `flaky-check`
+  workflow runs both 30 times when either file changes.
 - `cluster/authentik-test.sh`: the source debug check is informational (it ended the setup half with a failed
   test); `KEEP=1` keeps the namespace for inspection.
 - Every `producer | grep -q` check in a `pipefail` script now uses `has` (`grep "$@" >/dev/null`). `grep -q`

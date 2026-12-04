@@ -1,0 +1,37 @@
+name: flaky-check
+# Runs the two tests talaan-e2e#11 found flaky (free-port race, webhook timing) many times in a row, when either
+# file changes, so a fix shows it holds on a shared runner and a regression shows before it's merged.
+on:
+  pull_request:
+    paths:
+      - tests/cluster.rs
+      - tests/v02.rs
+      - .github/workflows/flaky-check.yml
+  workflow_dispatch:
+    inputs:
+      runs: { description: "repetitions", default: "30" }
+permissions:
+  contents: read
+jobs:
+  repeat:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the tests once
+        run: cargo test --locked --no-run --test cluster --test v02
+      - name: Repeat
+        env:
+          RUNS: ${{ inputs.runs || '30' }}
+        run: |
+          fails=0
+          for i in $(seq "$RUNS"); do
+            if ! cargo test --locked -q --test cluster --test v02 -- a_cluster_forms webhook_receivers_are_independent > "run-$i.log" 2>&1; then
+              fails=$((fails + 1)); echo "::error::run $i failed"; tail -30 "run-$i.log"
+            fi
+          done
+          echo "$fails of $RUNS runs failed" | tee -a "$GITHUB_STEP_SUMMARY"
+          grep -h 'retrying' run-*.log | sort | uniq -c >> "$GITHUB_STEP_SUMMARY" || true
+          [ "$fails" = 0 ]
