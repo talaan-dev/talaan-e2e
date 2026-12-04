@@ -2,8 +2,8 @@ name: must-change-clients
 # Kyle's check for Talaan 0.6.0: what SSSD and nslcd do with a user whose password must change at
 # the next login. Run by hand; the report lands in the job summary and as an artifact.
 on:
-  # On a PR touching it: built from talaan main after #38 (enforcement
-  # on by default), pinned by SHA.
+  # On a PR touching it: built from talaan main (floating, not pinned: the check follows the
+  # current release line) with the Password Policy control asserted (0.7.0+).
   pull_request:
     paths:
       - hosts/must-change-clients.sh
@@ -52,7 +52,7 @@ jobs:
         env:
           IMAGE: ${{ inputs.image != '' && inputs.image || 'talaan:local' }}
           EXTRA_TOML_IN: ${{ inputs.extra_toml }}
-          EXPECT_PPOLICY: ${{ inputs.expect_ppolicy }}
+          EXPECT_PPOLICY: ${{ inputs.expect_ppolicy || 'true' }}
           OUT: must-change-out
         run: |
           # The input carries "\n" literally; the script wants real newlines.
