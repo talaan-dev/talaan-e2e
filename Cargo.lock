@@ -2381,7 +2381,7 @@ dependencies = [
  "serde",
  "serde_json",
  "talaan-api",
- "talaan-core",
+ "talaan-core 0.3.0",
  "talaan-gateway",
  "talaan-ldap",
  "talaan-metrics",
@@ -2405,7 +2405,7 @@ source = "git+https://github.com/talaan-dev/talaan-api?tag=v0.3.0#2256507660e583
 dependencies = [
  "axum",
  "serde_json",
- "talaan-core",
+ "talaan-core 0.3.0",
  "tokio",
  "tracing",
 ]
@@ -2414,6 +2414,19 @@ dependencies = [
 name = "talaan-core"
 version = "0.3.0"
 source = "git+https://github.com/talaan-dev/talaan-core?tag=v0.3.0#60301e20cdf2bd27fb188c36607aa42be747b3f1"
+dependencies = [
+ "argon2",
+ "base64 0.23.1",
+ "humantime",
+ "serde",
+ "thiserror",
+ "uuid",
+]
+
+[[package]]
+name = "talaan-core"
+version = "0.4.11"
+source = "git+https://github.com/talaan-dev/talaan-core?tag=v0.4.11#04eedb23bbe523527ffd0c5e6744791deb9533df"
 dependencies = [
  "argon2",
  "base64 0.23.1",
@@ -2434,7 +2447,7 @@ dependencies = [
  "reqwest",
  "serde_json",
  "talaan",
- "talaan-core",
+ "talaan-core 0.4.11",
  "talaan-store-redb",
  "tempfile",
  "tokio",
@@ -2449,7 +2462,7 @@ source = "git+https://github.com/talaan-dev/talaan-gateway?tag=v0.3.0#6fd45c18d1
 dependencies = [
  "axum",
  "sha2 0.11.3",
- "talaan-core",
+ "talaan-core 0.3.0",
  "tokio",
  "tracing",
 ]
@@ -2462,7 +2475,7 @@ dependencies = [
  "base64 0.23.1",
  "futures",
  "ldap3_proto",
- "talaan-core",
+ "talaan-core 0.3.0",
  "tokio",
  "tokio-rustls",
  "tokio-util",
@@ -2476,7 +2489,7 @@ version = "0.3.0"
 source = "git+https://github.com/talaan-dev/talaan-metrics?tag=v0.3.0#5990a2309cb29ef72f5bc586377365197d8c6f1b"
 dependencies = [
  "prometheus-client",
- "talaan-core",
+ "talaan-core 0.3.0",
 ]
 
 [[package]]
@@ -2504,7 +2517,7 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
- "talaan-core",
+ "talaan-core 0.3.0",
  "tokio",
  "tracing",
 ]
@@ -2516,7 +2529,7 @@ source = "git+https://github.com/talaan-dev/talaan-replica?tag=v0.3.0#154d03eb96
 dependencies = [
  "reqwest",
  "serde_json",
- "talaan-core",
+ "talaan-core 0.3.0",
  "tokio",
  "tracing",
 ]
@@ -2528,7 +2541,7 @@ source = "git+https://github.com/talaan-dev/talaan-scim?tag=v0.3.0#a33b924c8ba6d
 dependencies = [
  "axum",
  "serde_json",
- "talaan-core",
+ "talaan-core 0.3.0",
  "tokio",
  "tracing",
 ]
@@ -2541,7 +2554,7 @@ dependencies = [
  "redb",
  "serde",
  "serde_json",
- "talaan-core",
+ "talaan-core 0.3.0",
 ]
 
 [[package]]
@@ -2556,7 +2569,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.3",
- "talaan-core",
+ "talaan-core 0.3.0",
  "tokio",
  "tracing",
 ]
@@ -2568,7 +2581,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.3",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",
