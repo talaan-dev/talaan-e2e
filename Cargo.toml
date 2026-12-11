@@ -15,9 +15,12 @@ tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros"] }
 
 [dev-dependencies]
 # The end-to-end tests start a real server in-process.
-talaan = { git = "https://github.com/talaan-dev/talaan", tag = "v0.3.0" }
-talaan-core = { git = "https://github.com/talaan-dev/talaan-core", tag = "v0.3.0" }
-talaan-store-redb = { git = "https://github.com/talaan-dev/talaan-store-redb", tag = "v0.3.0" }
+# Unreleased: the paged-results branch (feat/paged-cursor, talaan#63), pinned by commit. Release
+# blocker: replace with a tag once talaan and talaan-ldap 0.6.0 are released.
+talaan = { git = "https://github.com/talaan-dev/talaan", rev = "d075aa7648809ab42cac4f0c80c3c959db1a0557" }
+# The same crate versions talaan itself uses, so both sides share one copy of the core types.
+talaan-core = "0.4.21"
+talaan-store-redb = "0.4.3"
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "json", "query"] }
 serde_json = "1.0.154"
 tempfile = "3.27.0"
